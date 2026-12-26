@@ -1,0 +1,837 @@
+#pragma once
+
+#include <QAbstractNativeEventFilter>
+#include <QCryptographicHash>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QKeyEvent>
+#include <QKeySequenceEdit>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <functional>
+#include "quickphrases.h"
+#include "performance.h"
+#include "input_response.h"
+#include "capture.h"
+
+class QuickSettingsPanel final : public QWidget {
+public:
+    using ApplySensitivity = std::function<bool(const SensitivityValues &)>;
+    QuickSettingsPanel(QWidget *parent, ApplySensitivity apply, std::function<void()> close,
+                       std::function<void()> editBind, std::function<void()> openCrosshair,
+                       const QString &shortcut, std::function<QWidget *(QWidget *)> phrasePane={},
+                       std::function<QWidget *(QWidget *)> performancePane={},
+                       input_response::Controller *response=nullptr,
+                       std::function<QWidget *(QWidget *)> capturePane={})
+        : QWidget(parent,Qt::Tool|Qt::FramelessWindowHint), applySensitivity(std::move(apply)) {
+        setObjectName("ApologyQuickSettings");
+        setWindowTitle(QStringLiteral("Быстрые настройки · Apology"));
+        setAttribute(Qt::WA_OpaquePaintEvent);
+        setWindowModality(Qt::WindowModal);
+        setFocusPolicy(Qt::StrongFocus);
+        QSettings settings(profileFile(), QSettings::IniFormat);
+        colors = apologyPalette(qBound(0,settings.value("appearance/theme",0).toInt(),4),
+            settings.value("appearance/primary",QColor("#b9c2d3")).value<QColor>(),
+            settings.value("appearance/secondary",QColor("#545467")).value<QColor>());
+        rgb = settings.value("appearance/rgb",false).toBool();
+        speed = qBound(1,settings.value("appearance/speed",32).toInt(),100);
+        glow = qBound(0,settings.value("appearance/glow",28).toInt(),100);
+        image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg"});
+        setStyleSheet(apologyStyle(colors) + QStringLiteral(R"(
+            QTabWidget::pane {border:0;background:transparent;}
+            QTabBar::tab {min-width:116px;padding:8px 15px;}
+            QWidget#QuickSensitivity, QWidget#QuickCrosshair, QWidget#QuickPhrases, QWidget#QuickPerformance, QWidget#QuickCapture {background:transparent;}
+        )"));
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(16,12,16,12);
+        layout->setSpacing(8);
+        auto *header = new QHBoxLayout;
+        auto *icon = new QLabel(this);
+        icon->setPixmap(apologyIconPixmap(24));
+        header->addWidget(icon);
+        auto *title = new QLabel(QStringLiteral("БЫСТРЫЕ НАСТРОЙКИ"),this);
+        header->addWidget(title);
+        header->addStretch();
+        auto *phrasesButton=new QPushButton(QStringLiteral("Спаммер"),this);
+        phrasesButton->setObjectName("QuickShowPhrases");
+        phrasesButton->setAutoDefault(false);
+        phrasesButton->setCheckable(true);
+        phrasesButton->setVisible(bool(phrasePane));
+        header->addWidget(phrasesButton);
+        bind = new QPushButton(shortcut,this);
+        bind->setToolTip(QStringLiteral("Изменить бинд меню"));
+        bind->setAutoDefault(false);
+        bind->setObjectName("QuickChangeBind");
+        header->addWidget(bind);
+        auto *exit = new QPushButton(QStringLiteral("×"),this);
+        exit->setObjectName("QuickClose");
+        exit->setFixedWidth(36);
+        exit->setAutoDefault(false);
+        header->addWidget(exit);
+        layout->addLayout(header);
+        connect(exit,&QPushButton::clicked,this,std::move(close));
+        connect(bind,&QPushButton::clicked,this,std::move(editBind));
+
+        auto *pages=new QStackedWidget(this);
+        layout->addWidget(pages,1);
+        tabs = new QTabWidget(pages);
+        tabs->setObjectName("QuickSettingsTabs");
+        pages->addWidget(tabs);
+        if (phrasePane) connect(phrasesButton,&QPushButton::toggled,pages,
+            [this,pages,title,makePane=std::move(phrasePane)](bool checked) {
+                if (checked && pages->count()==1) pages->addWidget(makePane(pages));
+                pages->setCurrentIndex(checked ? 1 : 0);
+                title->setText(checked ? QStringLiteral("Спаммер") : QStringLiteral("БЫСТРЫЕ НАСТРОЙКИ"));
+                setWindowTitle(checked ? QStringLiteral("Спаммер") : QStringLiteral("Быстрые настройки · Apology"));
+            });
+        auto *senseScroll=new QScrollArea(tabs);
+        senseScroll->setObjectName("QuickSensitivityScroll");
+        senseScroll->setWidgetResizable(true);
+        senseScroll->setFrameShape(QFrame::NoFrame);
+        senseScroll->setStyleSheet(QStringLiteral(
+            "QScrollArea#QuickSensitivityScroll, QWidget#QuickSensitivityViewport {background:transparent;}"));
+        senseScroll->viewport()->setObjectName("QuickSensitivityViewport");
+        auto *sense = new QWidget(senseScroll);
+        sense->setObjectName("QuickSensitivity");
+        auto *senseLayout = new QVBoxLayout(sense);
+        senseLayout->setContentsMargins(12,14,12,8);
+        senseLayout->setSpacing(9);
+        const auto current = readNativeSensitivity();
+        sensitivityReady=current.valid();
+        baseline = settings.value("standoff2/standardAxes",QPointF(current.x,current.y)).toPointF();
+        auto *grid = new QGridLayout;
+        grid->setHorizontalSpacing(14);
+        grid->setVerticalSpacing(14);
+        const QStringList names{QStringLiteral("Общая чувствительность"),"X","Y"};
+        const double values[]{current.sensitivity,current.x,current.y};
+        if (response) response->snapshotSensitivity();
+        const auto original=response ? response->originalSensitivity() : SensitivityValues{};
+        const double saved[]{original.sensitivity,original.x,original.y};
+        for (int i=0;i<3;++i) {
+            grid->addWidget(new QLabel(names[i],sense),i,0);
+            auto *slider = new QSlider(Qt::Horizontal,sense);
+            auto *number = new QDoubleSpinBox(sense);
+            number->setObjectName(i==0?"QuickSensitivityValue":i==1?"QuickRatioX":"QuickRatioY");
+            number->setDecimals(3);
+            number->setSingleStep(.001);
+            number->setKeyboardTracking(false);
+            number->setAlignment(Qt::AlignCenter);
+            number->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            number->setFixedWidth(94);
+            const double minimum=i==0 ? .05 : .2;
+            const double lower=original.valid() ? qMin(minimum,saved[i]) : minimum;
+            const double upper=original.valid() ? qMax(2.0,saved[i]) : 2.0;
+            number->setRange(current.valid()?qMin(lower,values[i]):lower,
+                             current.valid()?qMax(upper,values[i]):upper);
+            number->setValue(current.valid()?values[i]:minimum);
+            slider->setRange(qRound(number->minimum()*1000),qRound(number->maximum()*1000));
+            slider->setValue(qRound(number->value()*1000));
+            slider->setSingleStep(1);
+            slider->setEnabled(sensitivityReady);
+            number->setEnabled(sensitivityReady);
+            grid->addWidget(slider,i,1);
+            grid->addWidget(number,i,2);
+            inputs[i]=number;
+            connect(slider,&QSlider::valueChanged,number,[number](int value) {
+                number->setValue(value/1000.0);
+            });
+            connect(number,&QDoubleSpinBox::valueChanged,this,[this,slider](double value) {
+                const QSignalBlocker guard(slider);
+                slider->setValue(qRound(value*1000));
+                if (!pending.isActive()) pending.start(35);
+            });
+        }
+        grid->setColumnStretch(1,1);
+        senseLayout->addLayout(grid);
+        auto *presets = new QGridLayout;
+        for (int i=0;i<4;++i) {
+            auto *button = new QPushButton(QString::fromUtf8(sensitivityPresets[i].label),sense);
+            button->setObjectName(QStringLiteral("QuickSensitivityPreset%1").arg(i));
+            button->setToolTip(QString::fromUtf8(sensitivityPresets[i].use));
+            button->setAutoDefault(false);
+            button->setEnabled(sensitivityReady);
+            presets->addWidget(button,i/2,i%2);
+            connect(button,&QPushButton::clicked,this,[this,i] {
+                if (baseline.x()<=0 || baseline.y()<=0) return;
+                const auto axes=sensitivityPresetAxes(baseline,i);
+                inputs[1]->setValue(axes.x());
+                inputs[2]->setValue(axes.y());
+                flushSensitivity();
+            });
+        }
+        senseLayout->addSpacing(8);
+        senseLayout->addLayout(presets);
+        feedback = new QLabel(sense);
+        feedback->setWordWrap(true);
+        feedback->setProperty("feedback",true);
+        senseLayout->addWidget(feedback);
+        if (response) {
+            auto *responsePane=new input_response::Pane(sense,*response,[this,original] {
+                return restoreOriginalSensitivity(original);
+            });
+            senseLayout->addWidget(responsePane);
+        }
+        senseLayout->addWidget(new AndroidDensityRow(sense));
+        senseLayout->addStretch();
+        if (!sensitivityReady) feedback->setText(QStringLiteral("Параметры сенсы недоступны."));
+        lastApplied=current;
+        pending.setSingleShot(true);
+        connect(&pending,&QTimer::timeout,this,[this] { flushSensitivity(); });
+        senseScroll->setWidget(sense);
+        tabs->addTab(senseScroll,"Sensitivity");
+
+        crosshair = new QWidget(tabs);
+        crosshair->setObjectName("QuickCrosshair");
+        auto *crossLayout = new QVBoxLayout(crosshair);
+        crossLayout->setContentsMargins(0,0,0,0);
+        crossLayout->setSpacing(0);
+        notice=new QLabel(QStringLiteral("Загрузка прицелов…"),crosshair);
+        notice->setWordWrap(true);
+        notice->setAlignment(Qt::AlignCenter);
+        crossLayout->addWidget(notice,1);
+        tabs->addTab(crosshair,"Crosshair");
+        if (performancePane) {
+            auto *slot=new QWidget(tabs);
+            auto *body=new QVBoxLayout(slot);
+            body->setContentsMargins(0,0,0,0);
+            const int index=tabs->addTab(slot,QStringLiteral("Performance"));
+            connect(tabs,&QTabWidget::currentChanged,slot,
+                [slot,body,index,create=std::move(performancePane)](int selected) {
+                    if (selected==index && body->count()==0) body->addWidget(create(slot));
+                });
+        }
+        if (capturePane) {
+            auto *slot=new QWidget(tabs);
+            auto *body=new QVBoxLayout(slot);
+            body->setContentsMargins(0,0,0,0);
+            const int index=tabs->addTab(slot,QStringLiteral("Запись"));
+            connect(tabs,&QTabWidget::currentChanged,slot,
+                [slot,body,index,create=std::move(capturePane)](int selected) {
+                    if (selected==index && body->count()==0) body->addWidget(create(slot));
+                });
+        }
+        connect(tabs,&QTabWidget::currentChanged,this,[open=std::move(openCrosshair)](int index) {
+            if (index==1) open();
+        });
+        animation.setInterval(42);
+        connect(&animation,&QTimer::timeout,this,[this] {
+            if (!isVisible()) {animation.stop(); return;}
+            phase=std::fmod(phase+.002+speed*.00021,1.);
+            update();
+        });
+    }
+
+    void setBindText(const QString &text) { bind->setText(text); }
+    QWidget *crosshairContainer() const { return crosshair; }
+    void crosshairNotice(const QString &text) { notice->setText(text); notice->show(); }
+    void attachCrosshair(QWidget *page) {
+        notice->hide();
+        crosshair->layout()->addWidget(page);
+        page->show();
+    }
+    void showCrosshair() { tabs->setCurrentIndex(1); }
+
+    void flushSensitivity() {
+        pending.stop();
+        if (!sensitivityReady) return;
+        const SensitivityValues values{inputs[0]->value(),inputs[1]->value(),inputs[2]->value()};
+        if (values.matches(lastApplied)) return;
+        if (applySensitivity(values)) {
+            lastApplied=values;
+            feedback->setText(QStringLiteral("S %1   ·   X %2   ·   Y %3")
+                              .arg(values.sensitivity,0,'f',3).arg(values.x,0,'f',3).arg(values.y,0,'f',3));
+        } else {
+            feedback->setText(QStringLiteral("Клиент не подтвердил изменение сенсы."));
+        }
+    }
+
+    bool restoreOriginalSensitivity(const SensitivityValues &original) {
+        if (!original.valid()) return false;
+        if (!applySensitivity(original)) return false;
+        pending.stop();
+        lastApplied=original;
+        const double saved[]{original.sensitivity,original.x,original.y};
+        for (int i=0;i<3;++i) inputs[i]->setValue(saved[i]);
+        pending.stop();
+        feedback->clear();
+        return true;
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override {
+        QWidget::showEvent(event);
+        if (rgb) animation.start();
+    }
+    void hideEvent(QHideEvent *event) override {
+        animation.stop();
+        pending.stop();
+        QWidget::hideEvent(event);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        const QRectF area(rect());
+        painter.fillRect(area,QColor("#141219"));
+        if (frame.prepare(image,1,area.size(),devicePixelRatioF(),100)) {
+            image.release();
+            painter.setOpacity(.76);
+            painter.drawPixmap(area.topLeft(),frame.pixmap);
+            painter.setOpacity(1.);
+        }
+        const QColor accent=rgb?QColor::fromHslF(float(phase),.43f,.71f):colors.accent;
+        if (rgb && frame.monochrome) {
+            painter.setCompositionMode(QPainter::CompositionMode_SoftLight);
+            QColor tint=accent;
+            tint.setAlpha(qRound(glow*1.3));
+            painter.fillRect(area,tint);
+            painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        }
+        painter.setPen(QPen(accent,1));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(rect().adjusted(0,0,-1,-1));
+    }
+
+private:
+    ApplySensitivity applySensitivity;
+    ApologyPalette colors;
+    WallpaperSource image;
+    WallpaperFrame frame;
+    bool rgb=false;
+    bool sensitivityReady=false;
+    int speed=32,glow=28;
+    double phase=0;
+    QTimer pending,animation;
+    QPointF baseline;
+    SensitivityValues lastApplied;
+    QDoubleSpinBox *inputs[3]{};
+    QTabWidget *tabs;
+    QWidget *crosshair;
+    QLabel *notice,*feedback;
+    QPushButton *bind;
+};
+
+class QuickMenuController final : public QObject, public QAbstractNativeEventFilter {
+public:
+    reticle::Layer reticleLayer{profileFile()};
+    QuickMenuController() {
+        QSettings settings(profileFile(),QSettings::IniFormat);
+        shortcut=QKeySequence::fromString(settings.value("quickMenu/bind","F6").toString(),
+                                          QKeySequence::PortableText);
+        if (!virtualKey(shortcut)) shortcut=QKeySequence(Qt::Key_F6);
+        capture.normalizeBind(virtualKey(capture.bind()));
+        qApp->installNativeEventFilter(this);
+        foregroundController=this;
+        foregroundEvents=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,
+                                        foregroundChanged,0,0,WINEVENT_OUTOFCONTEXT);
+        connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
+            Q_UNUSED(state);
+            updateRegistration();
+        });
+        connect(qApp,&QCoreApplication::aboutToQuit,this,[this] {
+            capture.shutdown();
+            performance.setContext(nullptr,false);
+            response.gameContext(false);
+        });
+        crosshairUpdate.setSingleShot(true);
+        connect(&crosshairUpdate,&QTimer::timeout,this,[this] {
+            if (panel && crossPage) {
+                if (auto *button=crossPage->findChild<QAbstractButton *>("CrosshairApplyButton");
+                    button && button->isVisible() && button->isEnabled()) button->click();
+            }
+        });
+    }
+    ~QuickMenuController() override {
+        unregisterBind();
+        unregisterPerformanceBind();
+        unregisterCaptureBind();
+        if (foregroundEvents) UnhookWinEvent(foregroundEvents);
+        if (foregroundController==this) foregroundController=nullptr;
+        if (qApp) qApp->removeNativeEventFilter(this);
+    }
+
+    bool handle(QWidget *widget,QEvent *event) {
+        const auto type=event->type();
+        const auto id=widget->objectName();
+        if (id=="XantaresTabs" && widget!=tabs) {
+            if (auto *bar=qobject_cast<QTabBar *>(widget)) {
+                if (tabs) QObject::disconnect(tabs,nullptr,this,nullptr);
+                tabs=bar;
+                main=bar->window();
+                connect(bar,&QTabBar::currentChanged,this,[this] {
+                    capture.stop();
+                    if (!gameSelected()) close();
+                    response.gameContext(standoffSelected());
+                    updateRegistration();
+                });
+                QTimer::singleShot(0,this,[this] {
+                    response.gameContext(standoffSelected());
+                    updateRegistration();
+                });
+            }
+        }
+        if (id=="AppLaunchBackdrop" && (type==QEvent::Show || type==QEvent::Hide))
+            QTimer::singleShot(0,this,[this] {response.gameContext(standoffSelected());});
+        if (id=="XantaresSettingsOverlay" && (type==QEvent::Show || type==QEvent::Hide)) {
+            settingsOpen=type==QEvent::Show;
+            if (settingsOpen) capture.stop();
+            QTimer::singleShot(0,this,[this] {updateRegistration();});
+        }
+        if (type==QEvent::Show && id=="BindsSettingsPage")
+            QTimer::singleShot(0,widget,[this,widget] {addBindRow(widget);});
+        if (widget==main) {
+            if (type==QEvent::Move || type==QEvent::Resize) {
+                if (panel) position();
+                performance.position();
+                capture.context(main,gameSelected() && !panel && foregroundClient());
+                reticleLayer.position();
+            }
+            if (type==QEvent::Show || type==QEvent::WindowActivate || type==QEvent::WindowStateChange)
+                QTimer::singleShot(0,this,[this,type] {
+                    if (type==QEvent::Show) response.gameContext(standoffSelected());
+                    updateRegistration();
+                });
+            if (type==QEvent::Hide || type==QEvent::Close) {
+                close();
+                phrases.setGameWindow(nullptr);
+                performance.setContext(nullptr,false);
+                reticleLayer.setContext(nullptr,false);
+                response.gameContext(false);
+                capture.stop();
+                unregisterCaptureBind();
+                unregisterPerformanceBind();
+            }
+        }
+        if (panel && widget==panel && type==QEvent::Close && !closing) {
+            close();
+            return true;
+        }
+        if (type==QEvent::KeyPress && !phraseCapturing) {
+            auto *key=static_cast<QKeyEvent *>(event);
+            if (panel && !binding && key->key()==Qt::Key_Escape &&
+                (!QApplication::activeModalWidget() || QApplication::activeModalWidget()==panel)) {
+                close();
+                return true;
+            }
+            if (!registered && !binding && gameSelected() && !key->isAutoRepeat() &&
+                QKeySequence(QKeyCombination(key->modifiers(),Qt::Key(key->key())))==shortcut) {
+                toggle();
+                return true;
+            }
+        }
+        if (panel && crossPage && (type==QEvent::MouseButtonRelease || type==QEvent::KeyRelease ||
+                                   type==QEvent::Wheel || type==QEvent::MouseMove)) {
+            if (type==QEvent::MouseMove &&
+                !(static_cast<QMouseEvent *>(event)->buttons() & Qt::LeftButton)) return false;
+            for (auto *w=widget;w && w!=crossPage;w=w->parentWidget()) {
+                if (!crossPage->isAncestorOf(w) || !w->isVisible()) break;
+                const auto name=w->objectName();
+                if (name.startsWith("CrosshairSlider_") || name.startsWith("CrosshairToggle_") ||
+                    name.startsWith("CrosshairValue_") || name=="CrosshairColorButton") {
+                    if (!crosshairUpdate.isActive()) crosshairUpdate.start(45);
+                    break;
+                }
+            }
+        }
+        if (panel && crossPage && type==QEvent::Hide && crossPage->isAncestorOf(widget) &&
+            (widget->objectName()=="CrosshairColorDialog" || qobject_cast<QColorDialog *>(widget))) {
+            crosshairUpdate.start(45);
+        }
+        return false;
+    }
+
+    bool nativeEventFilter(const QByteArray &,void *message,qintptr *result) override {
+        if (!message) return false;
+        const auto *msg=static_cast<MSG *>(message);
+        if (msg->message!=WM_HOTKEY) return false;
+        if (phrases.nativeHotkey(msg->wParam,msg->lParam)) {
+            if (result) *result=0;
+            return true;
+        }
+        if (msg->wParam==captureHotkeyId && captureRegistered) {
+            const auto keys=ApologyHotkey::keyboard(capture.bind());
+            if (keys.key==HIWORD(msg->lParam) &&
+                keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
+                gameSelected() && !panel && !settingsOpen && foregroundClient()) toggleCapture();
+            if (result) *result=0;
+            return true;
+        }
+        if (msg->wParam==performanceHotkeyId && performanceRegistered) {
+            const auto keys=ApologyHotkey::keyboard(performance.shortcut());
+            if (keys.key==HIWORD(msg->lParam) &&
+                keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
+                gameSelected() && !panel && foregroundClient()) performance.toggle();
+            if (result) *result=0;
+            return true;
+        }
+        if (msg->wParam!=hotkeyId || !registered) return false;
+        if (result) *result=0;
+        if (!binding && !phraseCapturing && gameSelected() &&
+            foregroundClient()) QTimer::singleShot(0,this,[this] {toggle();});
+        return true;
+    }
+
+private:
+    static constexpr int hotkeyId=0x6a61;
+    static constexpr int performanceHotkeyId=0x6a62;
+    static constexpr int captureHotkeyId=0x6a63;
+    inline static QuickMenuController *foregroundController=nullptr;
+    static void CALLBACK foregroundChanged(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD) {
+        if (auto *controller=foregroundController) {
+            QTimer::singleShot(0,controller,[controller] {
+                if (controller->panel && !controller->binding && !controller->foregroundClient())
+                    controller->close();
+                controller->updateRegistration();
+            });
+        }
+    }
+    bool foregroundClient() const {
+        if (!main) return false;
+        const HWND foreground=GetForegroundWindow();
+        if (!foreground) return false;
+        const auto window=reinterpret_cast<HWND>(main->effectiveWinId());
+        if (foreground==window || GetAncestor(foreground,GA_ROOTOWNER)==window) return true;
+        DWORD pid=0;
+        GetWindowThreadProcessId(foreground,&pid);
+        return pid==GetCurrentProcessId();
+    }
+    static UINT virtualKey(const QKeySequence &key) { return ApologyHotkey::keyboard(key).key; }
+    static UINT modifiers(const QKeySequence &key) { return ApologyHotkey::keyboard(key).mods|MOD_NOREPEAT; }
+    bool gameSelected() const {
+        return tabs && main && tabs->currentIndex()>=0 && !wallpaperHomeTab(tabs);
+    }
+    bool standoffSelected() const {
+        return gameSelected() && tabs->tabText(tabs->currentIndex()).compare("STANDOFF 2",Qt::CaseInsensitive)==0;
+    }
+    void unregisterBind() {
+        if (registered) UnregisterHotKey(nullptr,hotkeyId);
+        registered=false;
+    }
+    void unregisterPerformanceBind() {
+        if (performanceRegistered) UnregisterHotKey(nullptr,performanceHotkeyId);
+        performanceRegistered=false;
+    }
+    void unregisterCaptureBind() {
+        if (captureRegistered) UnregisterHotKey(nullptr,captureHotkeyId);
+        captureRegistered=false;
+    }
+    void toggleCapture() {
+        if (capture.active()) capture.stop();
+        else if (gameSelected() && main->isVisible() && !main->isMinimized() && !settingsOpen &&
+                 foregroundClient() && capture.start(main)) close();
+    }
+    void editCaptureBind(QWidget *parent) {
+        binding=true;
+        updateRegistration();
+        QDialog dialog(parent);
+        dialog.setWindowTitle(QStringLiteral("Бинд записи"));
+        auto *layout=new QVBoxLayout(&dialog);
+        auto *input=new QKeySequenceEdit(capture.bind(),&dialog);
+        input->setMaximumSequenceLength(1);
+        layout->addWidget(input);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if (dialog.exec()==QDialog::Accepted) {
+            const auto candidate=input->keySequence();
+            const auto keys=ApologyHotkey::keyboard(candidate);
+            if (!keys.key || keys.mouse() || keys==ApologyHotkey::keyboard(shortcut) ||
+                keys==ApologyHotkey::keyboard(performance.shortcut()) || phrases.uses(candidate) ||
+                !RegisterHotKey(nullptr,captureHotkeyId,keys.mods|MOD_NOREPEAT,keys.key)) {
+                QMessageBox::warning(parent,QStringLiteral("Бинд записи"),
+                    QStringLiteral("Выбери свободный клавиатурный бинд."));
+            } else {
+                UnregisterHotKey(nullptr,captureHotkeyId);
+                capture.setBind(candidate);
+            }
+        }
+        binding=false;
+        updateRegistration();
+    }
+    QString validatePerformanceBind(const QKeySequence &candidate) const {
+        if (candidate.isEmpty()) return {};
+        const auto keys=ApologyHotkey::keyboard(candidate);
+        if (!keys.key || keys.mouse()) return QStringLiteral("Выбери клавиатурный бинд.");
+        if (keys==ApologyHotkey::keyboard(shortcut) || keys==ApologyHotkey::keyboard(capture.bind()) ||
+            phrases.uses(candidate)) return QStringLiteral("Бинд занят быстрым меню, записью или Toolza.");
+        if (!RegisterHotKey(nullptr,performanceHotkeyId,keys.mods|MOD_NOREPEAT,keys.key))
+            return QStringLiteral("Windows не зарегистрировала этот бинд.");
+        UnregisterHotKey(nullptr,performanceHotkeyId);
+        return {};
+    }
+    void updateRegistration() {
+        const bool should=gameSelected()&&!binding&&!phraseCapturing&&!closing&&foregroundClient();
+        if (!should) unregisterBind();
+        else if (!registered) registered=RegisterHotKey(nullptr,hotkeyId,modifiers(shortcut),virtualKey(shortcut));
+        const bool phrasesActive=should && standoffSelected() && !panel && !closing && main->isVisible() && !main->isMinimized();
+        phrases.setGameWindow(phrasesActive ? reinterpret_cast<HWND>(main->effectiveWinId()) : nullptr);
+        const bool performanceActive=should && !panel && main->isVisible() && !main->isMinimized();
+        if (!performanceActive) unregisterPerformanceBind();
+        else if (!performanceRegistered && virtualKey(performance.shortcut()))
+            performanceRegistered=RegisterHotKey(nullptr,performanceHotkeyId,
+                modifiers(performance.shortcut()),virtualKey(performance.shortcut()));
+        const bool captureActive=performanceActive && !settingsOpen;
+        if (!captureActive) unregisterCaptureBind();
+        else if (!captureRegistered && virtualKey(capture.bind()))
+            captureRegistered=RegisterHotKey(nullptr,captureHotkeyId,modifiers(capture.bind()),virtualKey(capture.bind()));
+        capture.context(main,captureActive);
+        performance.setContext(main,performanceActive);
+        reticleLayer.setContext(main,performanceActive && !settingsOpen);
+    }
+    void editBind(QWidget *parent) {
+        if (binding) return;
+        binding=true;
+        unregisterBind();
+        QDialog dialog(parent);
+        dialog.setWindowTitle(QStringLiteral("Бинд быстрого меню"));
+        auto *layout=new QVBoxLayout(&dialog);
+        auto *input=new QKeySequenceEdit(shortcut,&dialog);
+        input->setMaximumSequenceLength(1);
+        layout->addWidget(input);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dialog);
+        layout->addWidget(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        if (dialog.exec()==QDialog::Accepted) {
+            const auto candidate=input->keySequence();
+            if (phrases.uses(candidate) || ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(capture.bind()) ||
+                (!performance.shortcut().isEmpty() &&
+                                            ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(performance.shortcut()))) {
+                QMessageBox::warning(parent,QStringLiteral("Бинд"),QStringLiteral("Клавиша назначена в Toolza, Performance или записи."));
+            } else if (virtualKey(candidate)) {
+                // Validate global reservation briefly even if the game is not selected.
+                if (RegisterHotKey(nullptr,hotkeyId,modifiers(candidate),virtualKey(candidate))) {
+                    UnregisterHotKey(nullptr,hotkeyId);
+                    shortcut=candidate;
+                    QSettings settings(profileFile(),QSettings::IniFormat);
+                    settings.setValue("quickMenu/bind",shortcut.toString(QKeySequence::PortableText));
+                    settings.sync();
+                } else QMessageBox::warning(parent,QStringLiteral("Бинд"),QStringLiteral("Клавиша уже занята."));
+            } else QMessageBox::warning(parent,QStringLiteral("Бинд"),QStringLiteral("Выбери F-клавишу, букву, цифру или сочетание."));
+        }
+        binding=false;
+        if (panel) panel->setBindText(shortcut.toString(QKeySequence::NativeText));
+        if (bindButton) bindButton->setText(shortcut.toString(QKeySequence::NativeText));
+        updateRegistration();
+    }
+    void addBindRow(QWidget *page) {
+        auto *content=page->findChild<QWidget *>("settingsContent");
+        if (!content || !content->layout() || content->findChild<QWidget *>("QuickBindRow")) return;
+        auto *row=new QWidget(content);
+        row->setObjectName("QuickBindRow");
+        auto *layout=new QHBoxLayout(row);
+        layout->setContentsMargins(0,0,0,0);
+        layout->addWidget(new QLabel(QStringLiteral("Быстрое меню"),row));
+        layout->addStretch();
+        bindButton=new QPushButton(shortcut.toString(QKeySequence::NativeText),row);
+        bindButton->setObjectName("QuickBindKey");
+        bindButton->setAccessibleName(QStringLiteral("Бинд быстрого меню"));
+        bindButton->setToolTip(QStringLiteral("Изменить бинд быстрого меню"));
+        bindButton->setMinimumWidth(88);
+        bindButton->setAutoDefault(false);
+        layout->addWidget(bindButton);
+        connect(bindButton,&QPushButton::clicked,row,[this,row] {editBind(row);});
+        if (auto *column=qobject_cast<QBoxLayout *>(content->layout())) column->insertWidget(0,row);
+        else content->layout()->addWidget(row);
+    }
+    QWidget *nativeSettings() const {
+        if (!main) return nullptr;
+        for (auto *widget : main->findChildren<QWidget *>())
+            if (widget->objectName()=="XantaresSettingsOverlay") return widget;
+        for (auto *widget : QApplication::topLevelWidgets())
+            if (widget->objectName()=="XantaresSettingsOverlay" && widget->parentWidget()==main) return widget;
+        return nullptr;
+    }
+    static bool prepareCrosshairPage(QWidget *overlay) {
+        if (!overlay || overlay->isVisible() ||
+            qstrcmp(overlay->metaObject()->className(),"bs::ui::SettingsOverlay")!=0) return false;
+        if (overlay->findChild<QWidget *>("CrosshairPage")) return true;
+        if (overlay->findChild<QWidget *>("OriginalSettingsFrame")) return false;
+
+        // This build creates its settings widgets lazily. Call only the builder, before any
+        // show/activation or fade-in code. Reject unknown binaries before using the private ABI.
+        static const bool supportedClient=[] {
+            QFile executable(QCoreApplication::applicationFilePath());
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            return executable.open(QIODevice::ReadOnly) && hash.addData(&executable) &&
+                hash.result().toHex()=="85e020594419168ce9e9e453c834b7301e4c8b8df9e9eaaa2a713ccf64dd3b80";
+        }();
+        if (!supportedClient) return false;
+        using BuildSettings=void (*)(QWidget *);
+        const auto client=reinterpret_cast<quintptr>(GetModuleHandleW(nullptr));
+        reinterpret_cast<BuildSettings>(client+0xd7fe0)(overlay);
+        return overlay->findChild<QWidget *>("CrosshairPage");
+    }
+    void toggle() {
+        if (panel) {close(); return;}
+        if (closing || !gameSelected() || !main->isVisible() || main->isMinimized() ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
+        if (auto *overlay=nativeSettings(); overlay && overlay->isVisible()) return;
+
+        const RECT desktop{GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_XVIRTUALSCREEN)+GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN)+GetSystemMetrics(SM_CYVIRTUALSCREEN)};
+        savedClipValid=GetClipCursor(&savedClip) && !EqualRect(&savedClip,&desktop);
+        savedWindow=main->frameGeometry();
+        savedFocus=QApplication::focusWidget();
+        savedNativeFocus=GetFocus();
+        phrases.setGameWindow(nullptr);
+        unregisterPerformanceBind();
+        unregisterCaptureBind();
+        capture.context(main,false);
+        performance.setContext(main,false);
+        reticleLayer.setContext(main,false);
+
+        panel=new QuickSettingsPanel(main,
+            [this](const SensitivityValues &values) {return applySensitivity(values);},
+            [this] {close();},[this] {if(panel) editBind(panel);},
+            [this] {attachCrosshair();},shortcut.toString(QKeySequence::NativeText),
+            [this](QWidget *parent) {
+                return phrases.createPane(parent,[this] {return shortcut;},[this](bool active) {
+                    phraseCapturing=active;
+                    updateRegistration();
+                },[this] {return performance.shortcut();},[this] {return capture.bind();});
+            },[this](QWidget *parent) {
+                return performance.createPane(parent,
+                    [this](bool active) { phraseCapturing=active; updateRegistration(); },
+                    [this](const QKeySequence &bind) {return validatePerformanceBind(bind);},
+                    [this] {unregisterPerformanceBind(); updateRegistration();},
+                    [this] {return turnOffStockFps();});
+            },standoffSelected() ? &response : nullptr,[this](QWidget *parent) {
+                return capture.createPane(parent,[this] {toggleCapture();},
+                    [this](QWidget *widget) {editCaptureBind(widget);},
+                    [this](bool modal) {binding=modal; updateRegistration();});
+            });
+        position();
+        panel->setCursor(Qt::ArrowCursor);
+        panel->show();
+        const auto window=reinterpret_cast<HWND>(panel->winId());
+        SetForegroundWindow(window);
+        SetFocus(window);
+        panel->setFocus(Qt::OtherFocusReason);
+        ClipCursor(nullptr);
+    }
+    void position() {
+        if (!panel || !main) return;
+        const QRect area=main->contentsRect();
+        const QSize size(qMin(720,area.width()),qMin(480,area.height()));
+        const QPoint offset((area.width()-size.width())/2,(area.height()-size.height())/2);
+        panel->setGeometry(QRect(main->mapToGlobal(area.topLeft()+offset),size));
+    }
+    bool applySensitivity(const SensitivityValues &values) {
+        if (!standoffSelected()) return false;
+        QWidget *editor=nullptr;
+        for (auto *widget:main->findChildren<QWidget *>())
+            if (qstrcmp(widget->metaObject()->className(),"bs::ui::KeymapEditor")==0) {editor=widget;break;}
+        if (!editor) for (auto *widget:QApplication::topLevelWidgets())
+            if (qstrcmp(widget->metaObject()->className(),"bs::ui::KeymapEditor")==0 &&
+                widget->parentWidget()==main) {editor=widget;break;}
+        const auto previous=readNativeSensitivity();
+        if (!sendNativeSensitivity(editor,values)) return false;
+        if (saveNativeSensitivity(values)) return true;
+        if (previous.valid()) {
+            sendNativeSensitivity(editor,previous);
+            saveNativeSensitivity(previous);
+        }
+        return false;
+    }
+    QString turnOffStockFps() {
+        auto *overlay=nativeSettings();
+        if (!overlay || (!overlay->findChild<QCheckBox *>("EngineShowFps") && !prepareCrosshairPage(overlay)))
+            return QStringLiteral("Отключи «Показывать FPS» в штатных настройках движка.");
+        auto *stock=overlay->findChild<QCheckBox *>("EngineShowFps");
+        if (!stock || !stock->isEnabled())
+            return QStringLiteral("Отключи «Показывать FPS» в штатных настройках движка.");
+        if (stock->isChecked()) stock->click();
+        return !stock->isChecked()
+            ? QStringLiteral("Штатный FPS отключён в настройках движка.")
+            : QStringLiteral("Клиент не подтвердил отключение штатного FPS.");
+    }
+    void attachCrosshair() {
+        if (!panel || crossPage) return;
+        auto *overlay=nativeSettings();
+        if (!prepareCrosshairPage(overlay)) {
+            panel->crosshairNotice(QStringLiteral("Редактор прицела недоступен в быстром меню этой версии."));
+            return;
+        }
+        auto *page=overlay->findChild<QWidget *>("CrosshairPage");
+        auto *stack=qobject_cast<QStackedWidget *>(page->parentWidget());
+        if (!stack) {
+            panel->crosshairNotice(QStringLiteral("Не удалось подключить редактор прицела."));
+            return;
+        }
+        nativeStack=stack;
+        nativePageIndex=stack->indexOf(page);
+        nativeSelectedPage=stack->currentWidget();
+        crossPage=page;
+        stack->removeWidget(page);
+        page->setParent(panel->crosshairContainer());
+        panel->attachCrosshair(page);
+    }
+    void restoreCrosshair() {
+        crosshairUpdate.stop();
+        if (crossPage && nativeStack) {
+            if (panel) panel->crosshairContainer()->layout()->removeWidget(crossPage);
+            crossPage->hide();
+            crossPage->setParent(nativeStack);
+            nativeStack->insertWidget(nativePageIndex,crossPage);
+            if (nativeSelectedPage && nativeStack->indexOf(nativeSelectedPage)>=0)
+                nativeStack->setCurrentWidget(nativeSelectedPage);
+        }
+        crossPage=nullptr;
+        nativeStack=nullptr;
+        nativeSelectedPage=nullptr;
+    }
+    void close() {
+        if (!panel || closing) return;
+        closing=true;
+        const bool restoreFocus=main && foregroundClient() && main->isVisible() && !main->isMinimized();
+        panel->flushSensitivity();
+        if (crosshairUpdate.isActive() && crossPage) {
+            if (auto *apply=crossPage->findChild<QAbstractButton *>("CrosshairApplyButton");
+                apply && apply->isVisible() && apply->isEnabled()) apply->click();
+        }
+        restoreCrosshair();
+        panel->hide();
+        panel->deleteLater();
+        panel=nullptr;
+        phraseCapturing=false;
+        if (restoreFocus && main) {
+            SetForegroundWindow(reinterpret_cast<HWND>(main->effectiveWinId()));
+            if (savedFocus && savedFocus->isVisible() && savedFocus->window()==main)
+                savedFocus->setFocus(Qt::OtherFocusReason);
+            if (IsWindow(savedNativeFocus) &&
+                IsChild(reinterpret_cast<HWND>(main->effectiveWinId()),savedNativeFocus))
+                SetFocus(savedNativeFocus);
+            if (savedClipValid && gameSelected() && foregroundClient() && main->frameGeometry()==savedWindow)
+                ClipCursor(&savedClip);
+        }
+        savedFocus=nullptr;
+        savedNativeFocus=nullptr;
+        savedClipValid=false;
+        closing=false;
+        updateRegistration();
+    }
+
+    input_response::Controller response;
+    bool settingsOpen=false;
+    QuickPhrases phrases;
+    performance::Controller performance;
+    apology_capture::Controller capture;
+    QPointer<QTabBar> tabs;
+    QPointer<QWidget> main,savedFocus,crossPage,nativeSelectedPage;
+    QPointer<QStackedWidget> nativeStack;
+    QPointer<QPushButton> bindButton;
+    QPointer<QuickSettingsPanel> panel;
+    HWINEVENTHOOK foregroundEvents=nullptr;
+    QKeySequence shortcut;
+    QTimer crosshairUpdate;
+    HWND savedNativeFocus=nullptr;
+    RECT savedClip{};
+    QRect savedWindow;
+    bool savedClipValid=false;
+    int nativePageIndex=0;
+    bool registered=false,performanceRegistered=false,captureRegistered=false,binding=false,closing=false,phraseCapturing=false;
+};

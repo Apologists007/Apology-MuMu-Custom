@@ -1,0 +1,117 @@
+#include <QApplication>
+#include <QEventLoop>
+#include <QStandardPaths>
+#include <QPushButton>
+#include <QLineEdit>
+#include <QTextStream>
+#include "../src/panel.h"
+#include "../src/sensitivity.h"
+#include "../src/appearance.h"
+#include "../src/quickmenu.h"
+#include "density.moc"
+
+static void waitFor(int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms,&loop,&QEventLoop::quit);
+    loop.exec();
+}
+
+int main(int argc,char **argv) {
+    QStandardPaths::setTestModeEnabled(true);
+    QApplication app(argc,argv);
+    using namespace performance;
+    QSettings settings(profileFile(),QSettings::IniFormat);
+    const auto prior=settings.value("performance/options");
+    struct Reset {
+        QSettings &settings;
+        QVariant previous;
+        ~Reset() {
+            if (previous.isValid()) settings.setValue("performance/options",previous);
+            else settings.remove("performance/options");
+            settings.sync();
+        }
+    } reset{settings,prior};
+    if (!Options{}.save()) return 1;
+    Controller controller;
+    QWidget host;
+    host.resize(850,600);
+    host.show();
+    controller.setContext(&host,true);
+    if (host.findChild<QWidget *>("ApologyPerformanceHud")) return 2;
+    int stockCalls=0;
+    auto *pane=controller.createPane(&host,[](bool) {},[](const QKeySequence &) {return QString();},
+        [] {},[&] {++stockCalls;return QStringLiteral("test");});
+    auto *enabled=pane->findChild<QCheckBox *>("PerformanceEnabled");
+    auto *save=pane->findChild<QPushButton *>("PerformanceSave");
+    if (!enabled || enabled->isChecked() || !save) return 3;
+    for (auto *spin : pane->findChildren<QSpinBox *>()) {
+        if (spin->suffix()=="%") spin->setValue(0);
+    }
+    auto *capture=pane->findChild<QPushButton *>("PerformanceBind");
+    if (!capture) return 4;
+    capture->click();
+    QKeyEvent key(QEvent::KeyPress,Qt::Key_F11,Qt::ControlModifier,0,VK_F11,0);
+    QApplication::sendEvent(capture,&key);
+    if (capture->text()!="Ctrl+F11") return 5;
+    for (auto *button : pane->findChildren<QPushButton *>())
+        if (button->text()==QStringLiteral("Отключить штатный FPS")) button->click();
+    if (stockCalls!=1) return 6;
+    for (int i=0;i<Count;++i) {
+        auto *flag=pane->findChild<QCheckBox *>(QStringLiteral("PerformanceMetric%1").arg(i));
+        if (i==ReservedMetric) { if (flag) return 7; continue; }
+        if (!flag) return 7;
+        flag->setChecked(i==CpuLoad || i==Ram);
+    }
+    enabled->setChecked(true);
+    save->click();
+    const auto saved=Options::read();
+    if (!saved.enabled || saved.opacity!=0 || saved.mask!=((1u<<CpuLoad)|(1u<<Ram)) ||
+        saved.shortcut!=QKeySequence::fromString("Ctrl+F11")) return 8;
+    waitFor(1450);
+    if (!host.findChild<QWidget *>("ApologyPerformanceHud")) return 9;
+    controller.setContext(&host,false);
+    if (host.findChild<QWidget *>("ApologyPerformanceHud")) return 10;
+    waitFor(1100);
+    if (host.findChild<QWidget *>("ApologyPerformanceHud")) return 11;
+    controller.setContext(&host,true);
+    waitFor(1150);
+    if (!host.findChild<QWidget *>("ApologyPerformanceHud")) return 12;
+    controller.toggle();
+    if (Options::read().enabled || host.findChild<QWidget *>("ApologyPerformanceHud")) return 13;
+
+    int tabCreated=0;
+    QuickSettingsPanel quick(&host,[](const SensitivityValues &) {return false;},[] {},[] {},[] {},"F6",{},
+        [&](QWidget *where) {++tabCreated; return new QWidget(where);});
+    auto *tabs=quick.findChild<QTabWidget *>("QuickSettingsTabs");
+    if (!tabs || tabs->count()!=3 || tabs->tabText(2)!="Performance" || tabCreated) return 15;
+    tabs->setCurrentIndex(2);
+    tabs->setCurrentIndex(0);
+    tabs->setCurrentIndex(2);
+    if (tabCreated!=1) return 16;
+
+    Options live;
+    live.mask=(1u<<Count)-1;
+    EngineFrames frames(qEnvironmentVariableIntValue("APOLOGY_MONITOR_GAME_PID"));
+    WindowsCounters counters(live);
+    CpuSensors sensors(live);
+    Sample report;
+    frames.sample(report,live);
+    counters.sample(report,live,frames.gamePid());
+    sensors.sample(report);
+    waitFor(1050);
+    report={};
+    frames.sample(report,live);
+    counters.sample(report,live,frames.gamePid());
+    sensors.sample(report);
+    QTextStream(stderr)<<report.cpuSensorStatus<<Qt::endl;
+    QTextStream(stderr)<<"Controller and persisted UI: OK"<<Qt::endl;
+    for (int i=0;i<Count;++i) {
+        if (!report.values[i].isEmpty()) QTextStream(stderr)<<i<<" "<<report.values[i]<<Qt::endl;
+    }
+    if (report.values[CpuLoad].isEmpty() || report.values[Ram].isEmpty()) return 14;
+    if (report.values[CpuTemp].isEmpty() || report.values[CpuClock].isEmpty() ||
+        report.values[CpuHotCore].isEmpty() || report.values[CpuWatts].isEmpty()) return 17;
+    return 0;
+}
+
+
