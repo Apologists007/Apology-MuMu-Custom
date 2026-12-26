@@ -21,6 +21,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <functional>
+#include "gothic_style.h"
 
 namespace apology_capture {
 
@@ -156,6 +157,7 @@ public:
         auto *controls=new QHBoxLayout;
         startButton=new QPushButton(pane);
         startButton->setObjectName("CaptureToggle");
+        startButton->setProperty("accent", true);
         bindButton=new QPushButton(pane);
         bindButton->setObjectName("CaptureBind");
         bindButton->setToolTip(tr("Изменить бинд записи"));
@@ -186,6 +188,7 @@ public:
         bits->setValue(bitrate);
         auto *sound=new QCheckBox(tr("Запись звука игры"),pane);
         sound->setObjectName("CaptureAudio");
+        sound->setProperty("apologySwitch", true);
         sound->setChecked(audio);
         form->addRow(tr("FPS"),rate);
         form->addRow(tr("Разрешение"),size);
@@ -224,7 +227,8 @@ public:
         connect(choose,&QPushButton::clicked,pane,[this,pane,modal=std::move(modal)] {
             modal(true);
             const QString initial=QDir(folder).exists() ? folder : QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial);
+            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial,
+                QFileDialog::ShowDirsOnly|QFileDialog::DontUseNativeDialog);
             if (!selected.isEmpty()) save("folder",folder=selected);
             modal(false);
             refresh();
@@ -332,7 +336,7 @@ private:
             indicator->setAttribute(Qt::WA_ShowWithoutActivating);
             indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
             indicator->setStyleSheet("QLabel { color:#ffb4b4; background:#231b22; padding:5px 9px;"
-                                     " border:1px solid #8f3848; border-radius:5px; }");
+                                     " border:1px solid #8f3848; border-radius:0; }");
             SetWindowDisplayAffinity(reinterpret_cast<HWND>(indicator->winId()),WDA_EXCLUDEFROMCAPTURE);
         }
         if (indicator) {

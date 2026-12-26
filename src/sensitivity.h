@@ -172,11 +172,11 @@ inline void addSensitivityPresets(QWidget *control) {
     auto *panel = new QWidget(side);
     panel->setObjectName("XanSensitivityPresets");
     QObject::connect(control, &QObject::destroyed, panel, &QObject::deleteLater);
-    styleSettingsRow(panel);
     auto *layout = new QGridLayout(panel);
     layout->setContentsMargins(0, 3, 0, 0);
     layout->setSpacing(5);
-    auto *feedback = new QLabel(QStringLiteral("ЧУВСТВИТЕЛЬНОСТЬ X / Y"), panel);
+    auto *feedback = new QLabel(QStringLiteral("Чувствительность X / Y"), panel);
+    feedback->setProperty("apologyHeading", true);
     feedback->setProperty("feedback", true);
     layout->addWidget(feedback, 0, 0, 1, 2);
     for (int i = 0; i < 4; ++i) {

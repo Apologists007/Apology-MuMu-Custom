@@ -21,6 +21,7 @@
 class QuickSettingsPanel final : public QWidget {
 public:
     using ApplySensitivity = std::function<bool(const SensitivityValues &)>;
+    static QSize fittedSize(QSize available) { return available.boundedTo(QSize(760,520)); }
     QuickSettingsPanel(QWidget *parent, ApplySensitivity apply, std::function<void()> close,
                        std::function<void()> editBind, std::function<void()> openCrosshair,
                        const QString &shortcut, std::function<QWidget *(QWidget *)> phrasePane={},
@@ -42,21 +43,20 @@ public:
         speed = qBound(1,settings.value("appearance/speed",32).toInt(),100);
         glow = qBound(0,settings.value("appearance/glow",28).toInt(),100);
         image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg"});
-        setStyleSheet(apologyStyle(colors) + QStringLiteral(R"(
-            QTabWidget::pane {border:0;background:transparent;}
-            QTabBar::tab {min-width:86px;padding:8px 11px;}
-            QWidget#QuickSensitivity, QWidget#QuickCrosshair, QWidget#QuickPhrases, QWidget#QuickPerformance, QWidget#QuickCapture, QWidget#QuickSounds {background:transparent;}
-        )"));
         auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(16,12,16,12);
-        layout->setSpacing(8);
+        layout->setContentsMargins(18,14,18,14);
+        layout->setSpacing(10);
+        layout->setSizeConstraint(QLayout::SetNoConstraint);
         auto *header = new QHBoxLayout;
+        header->setSpacing(6);
         auto *icon = new QLabel(this);
-        icon->setPixmap(apologyIconPixmap(24));
+        icon->setPixmap(apologyIconPixmap(28, devicePixelRatioF()));
         header->addWidget(icon);
-        auto *title = new QLabel(QStringLiteral("БЫСТРЫЕ НАСТРОЙКИ"),this);
-        header->addWidget(title);
-        header->addStretch();
+        auto *title = new QLabel(QStringLiteral("Быстрые настройки"),this);
+        title->setObjectName("QuickSettingsTitle");
+        title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        title->setWordWrap(true);
+        header->addWidget(title,1);
         auto *phrasesButton=new QPushButton(QStringLiteral("Спаммер"),this);
         phrasesButton->setObjectName("QuickShowPhrases");
         phrasesButton->setAutoDefault(false);
@@ -64,6 +64,7 @@ public:
         phrasesButton->setVisible(bool(phrasePane));
         header->addWidget(phrasesButton);
         bind = new QPushButton(shortcut,this);
+        bind->setMinimumWidth(44);
         bind->setToolTip(QStringLiteral("Изменить бинд меню"));
         bind->setAutoDefault(false);
         bind->setObjectName("QuickChangeBind");
@@ -71,9 +72,11 @@ public:
         auto *exit = new QPushButton(QStringLiteral("×"),this);
         exit->setObjectName("QuickClose");
         exit->setFixedWidth(36);
+        exit->setAccessibleName(QStringLiteral("Закрыть быстрые настройки"));
         exit->setAutoDefault(false);
         header->addWidget(exit);
         layout->addLayout(header);
+        layout->addWidget(gothic::separator(this));
         connect(exit,&QPushButton::clicked,this,std::move(close));
         connect(bind,&QPushButton::clicked,this,std::move(editBind));
 
@@ -81,12 +84,14 @@ public:
         layout->addWidget(pages,1);
         tabs = new QTabWidget(pages);
         tabs->setObjectName("QuickSettingsTabs");
+        tabs->setUsesScrollButtons(true);
+        tabs->tabBar()->setExpanding(false);
         pages->addWidget(tabs);
         if (phrasePane) connect(phrasesButton,&QPushButton::toggled,pages,
             [this,pages,title,makePane=std::move(phrasePane)](bool checked) {
                 if (checked && pages->count()==1) pages->addWidget(makePane(pages));
                 pages->setCurrentIndex(checked ? 1 : 0);
-                title->setText(checked ? QStringLiteral("Спаммер") : QStringLiteral("БЫСТРЫЕ НАСТРОЙКИ"));
+                title->setText(checked ? QStringLiteral("Спаммер") : QStringLiteral("Быстрые настройки"));
                 setWindowTitle(checked ? QStringLiteral("Спаммер") : QStringLiteral("Быстрые настройки · Apology"));
             });
         auto *senseScroll=new QScrollArea(tabs);
@@ -206,13 +211,15 @@ public:
                 });
         }
         if (capturePane) {
-            auto *slot=new QWidget(tabs);
-            auto *body=new QVBoxLayout(slot);
-            body->setContentsMargins(0,0,0,0);
-            const int index=tabs->addTab(slot,QStringLiteral("Запись"));
-            connect(tabs,&QTabWidget::currentChanged,slot,
-                [slot,body,index,create=std::move(capturePane)](int selected) {
-                    if (selected==index && body->count()==0) body->addWidget(create(slot));
+            auto *scroll = new QScrollArea(tabs);
+            scroll->setObjectName("QuickCaptureScroll");
+            scroll->viewport()->setObjectName("QuickCaptureViewport");
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setWidgetResizable(true);
+            const int index = tabs->addTab(scroll, QStringLiteral("Запись"));
+            connect(tabs,&QTabWidget::currentChanged,scroll,
+                [scroll,index,create=std::move(capturePane)](int selected) {
+                    if (selected == index && !scroll->widget()) scroll->setWidget(create(scroll));
                 });
         }
         if (soundsPane) {
@@ -285,10 +292,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter painter(this);
         const QRectF area(rect());
-        painter.fillRect(area,QColor("#141219"));
+        painter.fillRect(area, gothic::surface(colors));
         if (frame.prepare(image,1,area.size(),devicePixelRatioF(),100)) {
             image.release();
-            painter.setOpacity(.76);
+            painter.setOpacity(.52);
             painter.drawPixmap(area.topLeft(),frame.pixmap);
             painter.setOpacity(1.);
         }
@@ -300,9 +307,14 @@ protected:
             painter.fillRect(area,tint);
             painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
         }
-        painter.setPen(QPen(accent,1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(rect().adjusted(0,0,-1,-1));
+        QLinearGradient shade(area.topLeft(), area.topRight());
+        shade.setColorAt(0, QColor(12,10,17,230));
+        shade.setColorAt(.58, QColor(12,10,17,199));
+        shade.setColorAt(1, QColor(12,10,17,148));
+        painter.fillRect(area, shade);
+        auto frameColors = colors;
+        frameColors.accent = accent;
+        gothic::frame(painter, area.adjusted(1.5,1.5,-1.5,-1.5), frameColors, 21);
     }
 
 private:
@@ -751,7 +763,7 @@ private:
     void position() {
         if (!panel || !main) return;
         const QRect area=main->contentsRect();
-        const QSize size(qMin(720,area.width()),qMin(480,area.height()));
+        const QSize size = QuickSettingsPanel::fittedSize(area.size());
         const QPoint offset((area.width()-size.width())/2,(area.height()-size.height())/2);
         panel->setGeometry(QRect(main->mapToGlobal(area.topLeft()+offset),size));
     }

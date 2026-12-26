@@ -230,6 +230,7 @@ public:
         layout->setContentsMargins(12,8,12,8);
         auto *toggle=new QCheckBox(QStringLiteral("Включить быстрые фразы"),pane);
         toggle->setObjectName("QuickPhrasesEnabled");
+        toggle->setProperty("apologySwitch", true);
         toggle->setChecked(enabled);
         toggle->setEnabled(!options.profiles.isEmpty());
         layout->addWidget(toggle);

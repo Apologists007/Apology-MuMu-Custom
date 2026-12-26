@@ -110,19 +110,18 @@ class AndroidDensityRow final : public QWidget {
 public:
     explicit AndroidDensityRow(QWidget *parent) : QWidget(parent), density(AndroidDensity::instance()) {
         setObjectName("XanAndroidDensity");
-        styleSettingsRow(this);
-        setStyleSheet(styleSheet() + QStringLiteral("QPushButton[dpiPreset=true] { padding:0 8px; }"));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
-        layout->addWidget(new QLabel(QStringLiteral("DPI ANDROID"), this));
+        auto *title = new QLabel(QStringLiteral("DPI Android"), this);
+        title->setProperty("apologyHeading", true);
+        layout->addWidget(title);
 
         auto *choices = new QHBoxLayout;
         choices->setSpacing(14);
         for (int value : {200, 240, 360}) {
             auto *button = new QPushButton(QStringLiteral("%1 DPI").arg(value), this);
             button->setObjectName(QStringLiteral("Density%1").arg(value));
-            button->setProperty("dpiPreset", true);
             button->setCheckable(true);
             button->setAutoDefault(false);
             button->setFixedSize(96, 32);
@@ -146,14 +145,6 @@ public:
         custom->setPlaceholderText("72–1024");
         custom->setFixedWidth(68);
         custom->setAlignment(Qt::AlignCenter);
-        custom->setStyleSheet(QStringLiteral(R"(
-            QLineEdit#CustomDensity, QLineEdit#CustomDensity:focus {
-                background-color:rgba(255,255,255,10);
-                border:0;
-                border-radius:8px;
-                padding:0 4px;
-            }
-        )"));
         auto *validator = new QIntValidator(72, 1024, custom);
         validator->setLocale(QLocale::c());
         custom->setValidator(validator);

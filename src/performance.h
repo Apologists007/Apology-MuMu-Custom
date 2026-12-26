@@ -68,7 +68,7 @@ public:
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setFocusPolicy(Qt::NoFocus);
-        auto type=font();
+        QFont type("Segoe UI");
         type.setPixelSize(options.size);
         setFont(type);
         const QSettings settings(profileFile(),QSettings::IniFormat);
@@ -117,13 +117,15 @@ protected:
             QColor border=accent;
             border.setAlpha(qRound(opacity*1.65));
             painter.setPen(QPen(border,1));
-            painter.setBrush(QColor(15,15,21,qRound(opacity*2.55)));
-            painter.drawRoundedRect(bounds,8,8);
+            auto fill = gothic::surface(theme);
+            fill.setAlpha(qRound(opacity*2.55));
+            painter.setBrush(fill);
+            painter.drawPath(gothic::bevel(bounds,6));
         }
         const auto metrics=fontMetrics();
         int y=7+metrics.ascent();
         for (const auto &[key,value] : rows) {
-            painter.setPen(accent);
+            painter.setPen(gothic::ink(accent));
             painter.drawText(11,y,key);
             painter.setPen(textColor);
             painter.drawText(width()-11-metrics.horizontalAdvance(value),y,value);
@@ -201,6 +203,7 @@ public:
         form->setVerticalSpacing(5);
         auto *enabled=new QCheckBox(QStringLiteral("Показывать оверлей в игре"),fields);
         enabled->setObjectName("PerformanceEnabled");
+        enabled->setProperty("apologySwitch", true);
         enabled->setChecked(options.enabled);
         form->addWidget(enabled,0,0,1,2);
 
@@ -244,7 +247,8 @@ public:
         form->addWidget(stock,3,2,1,2);
         auto selectedColor=std::make_shared<QColor>(options.color);
         connect(color,&QPushButton::clicked,fields,[fields,selectedColor,color] {
-            const QColor picked=QColorDialog::getColor(*selectedColor,fields,QStringLiteral("Цвет текста"));
+            const QColor picked=QColorDialog::getColor(*selectedColor,fields,QStringLiteral("Цвет текста"),
+                                                       QColorDialog::DontUseNativeDialog);
             if (!picked.isValid()) return;
             *selectedColor=picked;
             color->setText(QStringLiteral("Цвет текста · %1").arg(picked.name()));

@@ -2,6 +2,7 @@
 
 #include "sounds_audio.h"
 #include <QCheckBox>
+#include "gothic_style.h"
 #include <QComboBox>
 #include <QFileDialog>
 #include <QGridLayout>
@@ -294,6 +295,7 @@ public:
         layout->setContentsMargins(12,10,12,8);
         layout->setSpacing(8);
         addSection(body,layout,Device::Keyboard,QStringLiteral("Клавиатура"));
+        layout->addWidget(gothic::separator(body));
         addSection(body,layout,Device::Mouse,QStringLiteral("Мышь"));
         layout->addStretch();
         setWidget(body);
@@ -339,10 +341,11 @@ private:
         auto &c=controls[unsigned(d)];
         auto *heading=new QHBoxLayout;
         auto *label=new QLabel(title,body);
-        QFont font=label->font(); font.setBold(true); label->setFont(font);
+        label->setProperty("apologyHeading", true);
         heading->addWidget(label);
         heading->addStretch();
         c.enabled=new QCheckBox(QStringLiteral("Включить"),body);
+        c.enabled->setProperty("apologySwitch", true);
         c.enabled->setObjectName(d==Device::Keyboard ? "SoundsKeyboardEnabled" : "SoundsMouseEnabled");
         heading->addWidget(c.enabled);
         layout->addLayout(heading);
