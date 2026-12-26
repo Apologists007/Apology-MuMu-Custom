@@ -16,6 +16,7 @@
 #include "performance.h"
 #include "input_response.h"
 #include "capture.h"
+#include "sounds.h"
 
 class QuickSettingsPanel final : public QWidget {
 public:
@@ -25,7 +26,8 @@ public:
                        const QString &shortcut, std::function<QWidget *(QWidget *)> phrasePane={},
                        std::function<QWidget *(QWidget *)> performancePane={},
                        input_response::Controller *response=nullptr,
-                       std::function<QWidget *(QWidget *)> capturePane={})
+                       std::function<QWidget *(QWidget *)> capturePane={},
+                       std::function<QWidget *(QWidget *)> soundsPane={})
         : QWidget(parent,Qt::Tool|Qt::FramelessWindowHint), applySensitivity(std::move(apply)) {
         setObjectName("ApologyQuickSettings");
         setWindowTitle(QStringLiteral("Быстрые настройки · Apology"));
@@ -42,8 +44,8 @@ public:
         image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg"});
         setStyleSheet(apologyStyle(colors) + QStringLiteral(R"(
             QTabWidget::pane {border:0;background:transparent;}
-            QTabBar::tab {min-width:116px;padding:8px 15px;}
-            QWidget#QuickSensitivity, QWidget#QuickCrosshair, QWidget#QuickPhrases, QWidget#QuickPerformance, QWidget#QuickCapture {background:transparent;}
+            QTabBar::tab {min-width:86px;padding:8px 11px;}
+            QWidget#QuickSensitivity, QWidget#QuickCrosshair, QWidget#QuickPhrases, QWidget#QuickPerformance, QWidget#QuickCapture, QWidget#QuickSounds {background:transparent;}
         )"));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(16,12,16,12);
@@ -213,6 +215,16 @@ public:
                     if (selected==index && body->count()==0) body->addWidget(create(slot));
                 });
         }
+        if (soundsPane) {
+            auto *slot=new QWidget(tabs);
+            auto *body=new QVBoxLayout(slot);
+            body->setContentsMargins(0,0,0,0);
+            const int index=tabs->addTab(slot,QStringLiteral("Звуки"));
+            connect(tabs,&QTabWidget::currentChanged,slot,
+                [slot,body,index,create=std::move(soundsPane)](int selected) {
+                    if (selected==index && body->count()==0) body->addWidget(create(slot));
+                });
+        }
         connect(tabs,&QTabWidget::currentChanged,this,[open=std::move(openCrosshair)](int index) {
             if (index==1) open();
         });
@@ -330,6 +342,7 @@ public:
             updateRegistration();
         });
         connect(qApp,&QCoreApplication::aboutToQuit,this,[this] {
+            sounds.shutdown();
             capture.shutdown();
             performance.setContext(nullptr,false);
             response.gameContext(false);
@@ -343,6 +356,7 @@ public:
         });
     }
     ~QuickMenuController() override {
+        sounds.shutdown();
         unregisterBind();
         unregisterPerformanceBind();
         unregisterCaptureBind();
@@ -360,6 +374,7 @@ public:
                 tabs=bar;
                 main=bar->window();
                 connect(bar,&QTabBar::currentChanged,this,[this] {
+                    sounds.setGameWindow(nullptr);
                     capture.stop();
                     if (!gameSelected()) close();
                     response.gameContext(standoffSelected());
@@ -371,11 +386,14 @@ public:
                 });
             }
         }
-        if (id=="AppLaunchBackdrop" && (type==QEvent::Show || type==QEvent::Hide))
-            QTimer::singleShot(0,this,[this] {response.gameContext(standoffSelected());});
+        if (id=="AppLaunchBackdrop" && (type==QEvent::Show || type==QEvent::Hide)) {
+            soundLaunchBackdrop=type==QEvent::Show;
+            if (soundLaunchBackdrop) sounds.setGameWindow(nullptr);
+            QTimer::singleShot(0,this,[this] {response.gameContext(standoffSelected()); updateSoundContext();});
+        }
         if (id=="XantaresSettingsOverlay" && (type==QEvent::Show || type==QEvent::Hide)) {
             settingsOpen=type==QEvent::Show;
-            if (settingsOpen) capture.stop();
+            if (settingsOpen) {sounds.setGameWindow(nullptr); capture.stop();}
             QTimer::singleShot(0,this,[this] {updateRegistration();});
         }
         if (type==QEvent::Show && id=="BindsSettingsPage")
@@ -387,12 +405,15 @@ public:
                 capture.context(main,gameSelected() && !panel && foregroundClient());
                 reticleLayer.position();
             }
+            if (type==QEvent::WindowDeactivate || (type==QEvent::WindowStateChange && main->isMinimized()))
+                sounds.setGameWindow(nullptr);
             if (type==QEvent::Show || type==QEvent::WindowActivate || type==QEvent::WindowStateChange)
                 QTimer::singleShot(0,this,[this,type] {
                     if (type==QEvent::Show) response.gameContext(standoffSelected());
                     updateRegistration();
                 });
             if (type==QEvent::Hide || type==QEvent::Close) {
+                sounds.setGameWindow(nullptr);
                 close();
                 phrases.setGameWindow(nullptr);
                 performance.setContext(nullptr,false);
@@ -477,8 +498,9 @@ private:
     static constexpr int performanceHotkeyId=0x6a62;
     static constexpr int captureHotkeyId=0x6a63;
     inline static QuickMenuController *foregroundController=nullptr;
-    static void CALLBACK foregroundChanged(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD) {
+    static void CALLBACK foregroundChanged(HWINEVENTHOOK,DWORD,HWND foreground,LONG,LONG,DWORD,DWORD) {
         if (auto *controller=foregroundController) {
+            controller->sounds.foregroundChanged(foreground);
             QTimer::singleShot(0,controller,[controller] {
                 if (controller->panel && !controller->binding && !controller->foregroundClient())
                     controller->close();
@@ -561,7 +583,15 @@ private:
         UnregisterHotKey(nullptr,performanceHotkeyId);
         return {};
     }
+    void updateSoundContext() {
+        if (!sounds.wantsGameContext()) {sounds.setGameWindow(nullptr); return;}
+        const bool active=gameSelected() && main->isVisible() && !main->isMinimized() &&
+            !panel && !settingsOpen && !soundLaunchBackdrop && !closing && !binding && !phraseCapturing &&
+            !QApplication::activeModalWidget() && !QApplication::activePopupWidget();
+        sounds.setGameWindow(active ? reinterpret_cast<HWND>(main->effectiveWinId()) : nullptr);
+    }
     void updateRegistration() {
+        updateSoundContext();
         const bool should=gameSelected()&&!binding&&!phraseCapturing&&!closing&&foregroundClient();
         if (!should) unregisterBind();
         else if (!registered) registered=RegisterHotKey(nullptr,hotkeyId,modifiers(shortcut),virtualKey(shortcut));
@@ -677,6 +707,7 @@ private:
         savedWindow=main->frameGeometry();
         savedFocus=QApplication::focusWidget();
         savedNativeFocus=GetFocus();
+        sounds.setGameWindow(nullptr);
         phrases.setGameWindow(nullptr);
         unregisterPerformanceBind();
         unregisterCaptureBind();
@@ -703,6 +734,10 @@ private:
                 return capture.createPane(parent,[this] {toggleCapture();},
                     [this](QWidget *widget) {editCaptureBind(widget);},
                     [this](bool modal) {binding=modal; updateRegistration();});
+            },[this](QWidget *parent) {
+                return new apology_sounds::Pane(parent,sounds,[this](bool modal) {
+                    binding=modal; updateRegistration();
+                });
             });
         position();
         panel->setCursor(Qt::ArrowCursor);
@@ -787,6 +822,7 @@ private:
     void close() {
         if (!panel || closing) return;
         closing=true;
+        sounds.stopPreview();
         const bool restoreFocus=main && foregroundClient() && main->isVisible() && !main->isMinimized();
         panel->flushSensitivity();
         if (crosshairUpdate.isActive() && crossPage) {
@@ -815,6 +851,8 @@ private:
         updateRegistration();
     }
 
+    apology_sounds::Controller sounds{profileFile()};
+    bool soundLaunchBackdrop=false;
     input_response::Controller response;
     bool settingsOpen=false;
     QuickPhrases phrases;
