@@ -6,6 +6,7 @@ Apology работает поверх совместимого XANTARES x64. Blu
 | --- | --- |
 | Загрузка плагина и интеграция с XANTARES | `src/plugin.cpp` (фабрика Qt), `src/plugin.json`, `src/panel.h` |
 | Быстрое меню F6, фокус, навигация и бинды | `src/quickmenu.h`, `src/panel.h` |
+| Apology Sounds (F6), звуковые наборы, XAudio2 и физические события | `src/sounds.h`, `src/sounds_audio.h`, `src/sounds_core.h`, `src/sounds_packs.h`, `soundpacks/`, [формат и проверки](SOUNDS.md) |
 | Чувствительность, DPI и отклик ввода | `src/sensitivity.h`, `src/input_response.h`, `src/input_response_native.h`, `src/density.h` |
 | Прицел, цвета и наложение | `src/crosshair.h`, `src/crosshair_runtime.h`, `src/crosshair_layer.h` |
 | Фоны, темы и оформление Qt | `src/appearance.h`, `src/wallpaper.h`, `src/dragon.h`, `backgrounds/`, `src/apology.qrc` |

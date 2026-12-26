@@ -14,9 +14,16 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_PLUGIN_PATH = Join-Path $env:APOLOGY_QT_ROOT 'plugins'
 Push-Location $out
 try {
-    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /DUNICODE /D_UNICODE "/Fe:$TestName.exe" $test Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib advapi32.lib pdh.lib dxgi.lib shell32.lib ole32.lib /link /INCREMENTAL:NO
+    $inputs = @($test)
+    if ($TestName -eq "sounds-smoke") { $inputs += (Join-Path $out "qrc_apology.cpp") }
+    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /DUNICODE /D_UNICODE "/Fe:$TestName.exe" $inputs Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib advapi32.lib pdh.lib dxgi.lib shell32.lib ole32.lib /link /INCREMENTAL:NO
     if ($LASTEXITCODE) { throw "Test compilation failed: $TestName" }
-    & ".\$TestName.exe"
+    $testArgs = @()
+    if ($TestName -eq 'sounds-core-smoke') {
+        $testArgs = @(Get-ChildItem -LiteralPath "$root\soundpacks" -Filter '*.wav' -Recurse -File |
+            ForEach-Object { $_.FullName })
+    }
+    & ".\$TestName.exe" @testArgs
     if ($LASTEXITCODE) { throw "Test failed: $TestName ($LASTEXITCODE)" }
 } finally {
     Pop-Location
