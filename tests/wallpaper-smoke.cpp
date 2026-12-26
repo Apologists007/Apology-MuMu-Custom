@@ -6,6 +6,20 @@
 #include <QTemporaryDir>
 #include <QWidget>
 #include <cstdio>
+#include "../src/crosshair.h"
+#include "../src/appearance.h"
+
+class AppearanceEvents final : public QObject {
+public:
+    AppearanceEvents() : appearance(this) {}
+
+    bool eventFilter(QObject *object, QEvent *event) override {
+        return object->isWidgetType() && appearance.handle(static_cast<QWidget *>(object), event);
+    }
+
+private:
+    ApologyAppearance appearance;
+};
 
 int main(int argc, char **argv) {
     QStandardPaths::setTestModeEnabled(true);
@@ -38,6 +52,8 @@ int main(int argc, char **argv) {
     settingsArt = {};
 
     QApplication app(argc, argv);
+    AppearanceEvents appearance;
+    app.installEventFilter(&appearance);
     QTemporaryDir files;
     if (!files.isValid()) return 3;
     QDir().mkpath(files.path() + "/16x9");
