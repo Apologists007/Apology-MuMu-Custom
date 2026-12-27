@@ -2,11 +2,14 @@
 #include <QCheckBox>
 #include <QDir>
 #include <QGenericPlugin>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPixmap>
 #include <QPluginLoader>
 #include <QSettings>
+#include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 #include "../src/profile_path.h"
@@ -59,6 +62,7 @@ int main(int argc, char **argv) {
     if (message.toolTip() != "<b>Restart Apology</b>") return 10;
 
     QWidget engineSettings;
+    engineSettings.setStyleSheet("QCheckBox::indicator {width: 0px; height: 0px; background: transparent;}");
     QVBoxLayout layout(&engineSettings);
     QCheckBox nativeFps(QStringLiteral("Показывать FPS"),&engineSettings);
     nativeFps.setObjectName("EngineShowFps");
@@ -69,6 +73,17 @@ int main(int argc, char **argv) {
     auto *fps=engineSettings.findChild<QCheckBox *>("ApologyShowFps");
     if (!fps || !fps->isChecked() || !fps->isVisible() || nativeFps.isChecked() || nativeFps.isVisible()) return 11;
     if (layout.indexOf(fps)!=0 || !settings.value(fpsOption).toBool()) return 12;
+    QStyleOptionButton indicator;
+    indicator.initFrom(fps);
+    indicator.text=fps->text();
+    const auto bounds=fps->style()->subElementRect(QStyle::SE_CheckBoxIndicator,&indicator,fps);
+    if (bounds.width()<14 || bounds.height()<14) return 14;
+    const auto checked=fps->grab().toImage();
     fps->click();
     if (fps->isChecked() || nativeFps.isChecked() || settings.value(fpsOption).toBool()) return 13;
+    const auto unchecked=fps->grab().toImage();
+    // The indicator must paint visibly in both states, even under the engine stylesheet.
+    const auto point=(QPointF(bounds.center())*checked.devicePixelRatio()).toPoint();
+    if (!checked.rect().contains(point) || !unchecked.rect().contains(point) ||
+        checked.pixelColor(point)==unchecked.pixelColor(point) || unchecked.pixelColor(point).alpha()==0) return 15;
 }

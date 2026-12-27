@@ -698,6 +698,7 @@ private:
         }
         if (fgHud) {
             const auto formatRate=[](double rate) {return rate>=0?number(rate):QStringLiteral("…");};
+            lines.append({QStringLiteral("FPS вывода (Vulkan)"),formatRate(sample.frameGeneration.total())});
             lines.append({QStringLiteral("FG исходные FPS"),formatRate(sample.frameGeneration.original)});
             lines.append({QStringLiteral("FG сгенерированные FPS"),formatRate(sample.frameGeneration.generated)});
         }

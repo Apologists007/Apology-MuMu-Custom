@@ -17,6 +17,11 @@ namespace apology_fg
     struct rates {
         double original = -1;
         double generated = -1;
+
+        double total() const
+        {
+            return original >= 0 && generated >= 0 ? original + generated : -1;
+        }
     };
 
     class rate_sampler {
@@ -100,7 +105,8 @@ namespace apology_fg
             auto *help = new QLabel(QStringLiteral(
                 "Авто добавляет кадры Ghostframe в свободные интервалы дисплея. "
                 "2× подаёт исходные кадры с частотой до половины развёртки и добавляет по одному промежуточному. "
-                "На 180 Гц цель — 90 исходных и 90 сгенерированных кадров в секунду."), this);
+                "На 180 Гц цель — 90 исходных и 90 сгенерированных кадров в секунду. "
+                "«FPS вывода» в оверлее складывает обе группы кадров, принятых Vulkan."), this);
             help->setWordWrap(true);
             layout->addWidget(help);
             state = new QLabel(this);

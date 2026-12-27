@@ -8,6 +8,7 @@
 #include <QKeySequenceEdit>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStyleOptionButton>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -17,6 +18,43 @@
 #include "input_response.h"
 #include "capture.h"
 #include "sounds.h"
+
+class RenderFpsCheckBox final : public QCheckBox {
+public:
+    explicit RenderFpsCheckBox(QWidget *parent)
+        : QCheckBox(QStringLiteral("FPS рендера"),parent) {
+        setObjectName("ApologyShowFps");
+        // Some engine pages inherit a stylesheet with a hidden generic indicator.
+        // Give this control its own visible indicator and draw the tick in Qt.
+        setStyleSheet(QStringLiteral(R"(
+            QCheckBox#ApologyShowFps {spacing:8px;}
+            QCheckBox#ApologyShowFps::indicator {
+                width:14px; height:14px; border:1px solid #827989;
+                border-radius:3px; background:#2b2630; image:none;
+            }
+            QCheckBox#ApologyShowFps::indicator:checked {background:#65586f; border-color:#bfb2c8;}
+            QCheckBox#ApologyShowFps::indicator:hover {border-color:#e1d4e6;}
+            QCheckBox#ApologyShowFps::indicator:disabled {border-color:#514857;}
+        )"));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        QCheckBox::paintEvent(event);
+        if (!isChecked()) return;
+
+        QStyleOptionButton option;
+        initStyleOption(&option);
+        const QRect indicator=style()->subElementRect(QStyle::SE_CheckBoxIndicator,&option,this);
+        if (indicator.isEmpty()) return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(QRectF(indicator).center());
+        painter.setPen(QPen(isEnabled()?QColor("#f8eefc"):QColor("#b4a7ba"),
+                            1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        painter.drawPolyline(QPolygonF{{-3.6,0},{-1.0,2.6},{3.8,-2.7}});
+    }
+};
 
 class QuickSettingsPanel final : public QWidget {
 public:
@@ -823,10 +861,8 @@ private:
         auto *parent=stock->parentWidget();
         auto *layout=parent->layout();
         if (!layout) return;
-        auto *check=new QCheckBox(QStringLiteral("FPS рендера"),parent);
-        check->setObjectName("ApologyShowFps");
-        check->setProperty("apologySwitch",true);
-        check->setToolTip(QStringLiteral("FPS рендера Apology. Частота вывода на экран может отличаться."));
+        auto *check=new RenderFpsCheckBox(parent);
+        check->setToolTip(QStringLiteral("Показывает FPS рендера Apology. Применяется сразу."));
         check->setSizePolicy(stock->sizePolicy());
         check->setFont(stock->font());
         std::unique_ptr<QLayoutItem> removed(layout->replaceWidget(stock,check));
