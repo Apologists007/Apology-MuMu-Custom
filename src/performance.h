@@ -226,6 +226,7 @@ class Controller final : public QObject {
 public:
     Controller() : options(Options::read()) {
         QSettings settings(profileFile(),QSettings::IniFormat);
+        settingsFps=settings.value("performance/settingsFps",false).toBool();
         benchmarkBind=QKeySequence::fromString(settings.value("performance/benchmarkBind").toString(),QKeySequence::PortableText);
         duration=settings.value("performance/benchmarkDuration",60).toInt();
         if (duration!=0 && duration!=30 && duration!=60 && duration!=120) duration=60;
@@ -276,12 +277,30 @@ public:
             pendingNotice.clear();
         }
         if (!window) stopBenchmark();
-        if (monitor) monitor->setHudActive(active && options.enabled && options.mask);
-        if (!active || !options.enabled || !options.mask) {
+        if (monitor) monitor->setHudActive(active && hudMask());
+        if (!active || !hudMask()) {
             hideHud();
             if (!benchmarking && monitor && !workerBenchmark) {++generation;monitor->stop();}
         }
         start();
+    }
+
+    bool settingsFpsEnabled() const { return settingsFps; }
+
+    bool setSettingsFps(bool enabled) {
+        if (settingsFps==enabled) return true;
+        QSettings settings(profileFile(),QSettings::IniFormat);
+        settings.setValue("performance/settingsFps",enabled);
+        settings.sync();
+        if (settings.status()!=QSettings::NoError) return false;
+        settingsFps=enabled;
+        hideHud();
+        if (enabled && monitor && !workerBenchmark && !(monitorMask & (1u<<Fps))) {
+            ++generation;
+            monitor->stop();
+        }
+        setContext(window,active);
+        return true;
     }
 
     void position() {
@@ -586,14 +605,20 @@ private:
             pendingNotice=text;
         }
     }
+    quint32 hudMask() const {
+        return (options.enabled?options.mask:0u) | (settingsFps?(1u<<Fps):0u);
+    }
+
     void start() {
         if (monitor || !window) return;
         const bool bench=benchmarking && !ending;
-        if (!bench && (!active || !options.enabled || !options.mask)) return;
+        const quint32 metrics=hudMask();
+        if (!bench && (!active || !metrics)) return;
         const auto runId=++generation;
         Options collect=options;
+        collect.mask=metrics;
         if (bench) {
-            collect.mask|=benchmark::benchmarkMask;
+            collect.mask|=options.mask|benchmark::benchmarkMask;
             collect.interval=qMin(1000,options.interval);
         }
         if (!bench && !(collect.mask & ~(1u<<RefreshRate))) {
@@ -601,15 +626,16 @@ private:
             return;
         }
         workerBenchmark=bench;
+        monitorMask=collect.mask;
         monitor=new Monitor(collect,findCanvas(window).pid,this,[this,runId](Sample sample) {
-            if (runId==generation && active && options.enabled) refresh(sample);
+            if (runId==generation && active && hudMask()) refresh(sample);
         },bench?runDuration:-1,benchmarkConfig,[this](bool saved) {
             benchmarking=false;ending=false;
             if (historyPane && historyPane->isVisible()) historyPane->reload();
             message(saved?QStringLiteral("Бенчмарк завершён. Отчёт в истории."):
                 QStringLiteral("Бенчмарк завершён, но не удалось сохранить отчёт."));
         });
-        monitor->setHudActive(active && options.enabled && options.mask);
+        monitor->setHudActive(active && metrics);
         connect(monitor,&QThread::finished,this,[this,worker=monitor] {
             worker->wait();
             if (monitor==worker) {monitor=nullptr;workerBenchmark=false;}
@@ -629,18 +655,21 @@ private:
 
     void refresh(Sample sample) {
         if (!window) return;
-        if (options.has(RefreshRate) && window->screen() && window->screen()->refreshRate()>0) {
+        const quint32 metrics=hudMask();
+        if ((metrics & (1u<<RefreshRate)) && window->screen() && window->screen()->refreshRate()>0) {
             sample.values[RefreshRate]=number(window->screen()->refreshRate(),1)+QStringLiteral(" Гц");
         }
         if (!sample.cpuSensorStatus.isEmpty()) lastCpuStatus=sample.cpuSensorStatus;
         HudRows lines;
         for (int i=0;i<Count;++i) {
-            if (!options.has(Metric(i)) || i==ReservedMetric || (i==Fps && sample.stockHudEnabled)) continue;
+            if (!(metrics & (1u<<i)) || i==ReservedMetric || (i==Fps && sample.stockHudEnabled)) continue;
             auto value=sample.values[i].isEmpty()?QStringLiteral("н/д"):sample.values[i];
             if (i==Fps && value.endsWith(" FPS")) value.chop(4);
-            lines.append({QString::fromUtf8(labels[i]),value});
+            const QString label=i==Fps && settingsFps ? QStringLiteral("Apology FPS рендера") : QString::fromUtf8(labels[i]);
+            lines.append({label,value});
         }
-        if (!sample.gpuName.isEmpty() && (options.has(GpuLoad)||options.has(GpuTemp)||options.has(GpuClock)||options.has(GpuWatts)||options.has(Vram)))
+        constexpr quint32 gpuMetrics=(1u<<GpuLoad)|(1u<<GpuTemp)|(1u<<GpuClock)|(1u<<GpuWatts)|(1u<<Vram);
+        if (!sample.gpuName.isEmpty() && (metrics & gpuMetrics))
             lines.append({QStringLiteral("Адаптер"),sample.gpuName});
         if (lines.isEmpty()) {
             if (hud) hud->hide();
@@ -657,8 +686,9 @@ private:
     QPointer<Hud> hud;
     QString lastCpuStatus;
     Monitor *monitor=nullptr;
+    quint32 monitorMask=0;
     quint64 generation=0;
-    bool active=false,benchmarking=false,ending=false,workerBenchmark=false;
+    bool active=false,benchmarking=false,ending=false,workerBenchmark=false,settingsFps=false;
     int duration=60,runDuration=60;
     QKeySequence benchmarkBind;
     QJsonObject benchmarkConfig;

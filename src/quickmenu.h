@@ -412,6 +412,9 @@ public:
         }
         if (type==QEvent::Show && id=="BindsSettingsPage")
             QTimer::singleShot(0,widget,[this,widget] {addBindRow(widget);});
+        if (type==QEvent::Show && id=="EngineShowFps")
+            if (auto *check=qobject_cast<QCheckBox *>(widget))
+                QTimer::singleShot(0,check,[this,check] {replaceFpsCheckbox(check);});
         if (widget==main) {
             if (type==QEvent::Move || type==QEvent::Resize) {
                 if (panel) position();
@@ -815,6 +818,39 @@ private:
         }
         return false;
     }
+    void replaceFpsCheckbox(QCheckBox *stock) {
+        if (stock->property("apologyFpsReplaced").toBool() || !stock->parentWidget() || !stock->isEnabled()) return;
+        auto *parent=stock->parentWidget();
+        auto *layout=parent->layout();
+        if (!layout) return;
+        auto *check=new QCheckBox(stock->text(),parent);
+        check->setObjectName("ApologyShowFps");
+        check->setProperty("apologySwitch",true);
+        check->setToolTip(QStringLiteral("FPS рендера Apology. Частота вывода на экран может отличаться."));
+        check->setSizePolicy(stock->sizePolicy());
+        check->setFont(stock->font());
+        std::unique_ptr<QLayoutItem> removed(layout->replaceWidget(stock,check));
+        if (!removed) {delete check;return;}
+
+        const bool wasEnabled=stock->isChecked();
+        if (wasEnabled) stock->click();
+        if (stock->isChecked() || (wasEnabled && !performance.setSettingsFps(true))) {
+            if (!stock->isChecked()) stock->click();
+            delete layout->replaceWidget(check,stock);
+            delete check;
+            return;
+        }
+        stock->setProperty("apologyFpsReplaced",true);
+        stock->hide();
+        check->setChecked(performance.settingsFpsEnabled());
+        connect(check,&QCheckBox::toggled,this,[this,check](bool enabled) {
+            if (performance.setSettingsFps(enabled)) return;
+            const QSignalBlocker block(check);
+            check->setChecked(performance.settingsFpsEnabled());
+        });
+        check->show();
+    }
+
     QString turnOffStockFps() {
         auto *overlay=nativeSettings();
         if (!overlay || (!overlay->findChild<QCheckBox *>("EngineShowFps") && !prepareCrosshairPage(overlay)))
