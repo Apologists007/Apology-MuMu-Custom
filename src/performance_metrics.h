@@ -1,6 +1,7 @@
 #pragma once
 
 #include "performance_benchmark_core.h"
+#include "frame_generation.h"
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -51,6 +52,7 @@ struct Sample {
     bool gpuUniqueName=false;
     quint64 rendererFrames=0;
     double rendererSeconds=0;
+    apology_fg::rates frameGeneration;
     void set(Metric metric,double value,const QString &formatted) {
         if (!benchmark::valid(value)) return;
         raw[metric]=value;

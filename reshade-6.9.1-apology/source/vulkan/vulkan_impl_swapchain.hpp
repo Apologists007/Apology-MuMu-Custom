@@ -5,9 +5,16 @@
 
 #pragma once
 
+#if APOLOGY_FRAME_GENERATION
+#include <memory>
+#endif
+
 namespace reshade::vulkan
 {
 	class device_impl;
+#if APOLOGY_FRAME_GENERATION
+	class apology_frame_generation;
+#endif
 
 	class swapchain_impl : public api::api_object_impl<VkSwapchainKHR, api::swapchain>
 	{
@@ -48,6 +55,9 @@ namespace reshade::vulkan
 		using swapchain_impl::_hwnd;
 		using swapchain_impl::_back_buffers;
 		using swapchain_impl::_swap_index;
+#if APOLOGY_FRAME_GENERATION
+		std::shared_ptr<apology_frame_generation> frame_generation;
+#endif
 
 #if VK_EXT_full_screen_exclusive
 		HMONITOR hmonitor = nullptr;

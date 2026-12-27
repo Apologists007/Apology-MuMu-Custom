@@ -45,7 +45,10 @@ int main(int argc,char **argv) {
     auto *pane=controller.createPane(&host,[](bool) {},[](const QKeySequence &) {return QString();},
         [] {},[&] {++stockCalls;return QStringLiteral("test");});
     auto *performanceTabs=pane->findChild<QTabWidget *>();
-    if (!performanceTabs || performanceTabs->count()!=3 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
+    auto *fgToggle=fg?fg->findChild<QCheckBox *>("PerformanceFrameGenerationEnabled"):nullptr;
+    if (!fgToggle || fgToggle->isEnabled() || performanceTabs->indexOf(fg)<0) return 21;
     auto *enabled=pane->findChild<QCheckBox *>("PerformanceEnabled");
     auto *save=pane->findChild<QPushButton *>("PerformanceSave");
     if (!enabled || enabled->isChecked() || !save) return 3;

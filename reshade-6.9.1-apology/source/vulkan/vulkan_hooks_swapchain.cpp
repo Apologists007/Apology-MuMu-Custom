@@ -7,6 +7,9 @@
 #include "vulkan_impl_device.hpp"
 #include "vulkan_impl_command_queue.hpp"
 #include "vulkan_impl_swapchain.hpp"
+#if APOLOGY_FRAME_GENERATION
+#include "apology_frame_generation.hpp"
+#endif
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
 #if RESHADE_ADDON
@@ -296,6 +299,9 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	{
 		swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR>(create_info.oldSwapchain);
 
+#if APOLOGY_FRAME_GENERATION
+		swapchain_impl->frame_generation.reset();
+#endif
 		resume_runtime = is_apology_surface(hwnd) && hwnd == swapchain_impl->_hwnd &&
 			reshade::suspend_vulkan_effect_runtime(swapchain_impl);
 		if (!resume_runtime)
@@ -379,6 +385,12 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	swapchain_impl->_back_buffers.resize(num_images);
 	vk.GetSwapchainImagesKHR(device, swapchain_impl->_orig, &num_images, swapchain_impl->_back_buffers.data());
 
+#if APOLOGY_FRAME_GENERATION
+	if (is_apology_surface(hwnd))
+		swapchain_impl->frame_generation = reshade::vulkan::apology_frame_generation::prepare(
+			device_impl, create_info, hwnd, swapchain_impl->_back_buffers);
+#endif
+
 	// Register swap chain images
 	for (uint32_t i = 0; i < num_images; ++i)
 	{
@@ -449,6 +461,9 @@ void     VKAPI_CALL vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapch
 	reshade::vulkan::object_data<VK_OBJECT_TYPE_SWAPCHAIN_KHR> *swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, true>(swapchain);
 	if (swapchain_impl != nullptr)
 	{
+#if APOLOGY_FRAME_GENERATION
+		swapchain_impl->frame_generation.reset();
+#endif
 		const bool suspend_runtime = is_apology_surface(swapchain_impl->_hwnd) &&
 			reshade::suspend_vulkan_effect_runtime(swapchain_impl);
 		if (!suspend_runtime)
@@ -644,7 +659,18 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 	assert(!g_in_dxgi_runtime);
 	g_in_dxgi_runtime = true;
 #endif
-	const VkResult result = trampoline(queue, &present_info);
+	VkResult result;
+#if APOLOGY_FRAME_GENERATION
+	auto *const swapchain = present_info.swapchainCount == 1 ?
+		device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, true>(*present_info.pSwapchains) : nullptr;
+	if (swapchain == nullptr || !swapchain->frame_generation ||
+		!swapchain->frame_generation->present(queue_impl, present_info, swapchain, result))
+#endif
+		result = trampoline(queue, &present_info);
+#if APOLOGY_FRAME_GENERATION
+	if (swapchain != nullptr && swapchain->frame_generation)
+		reshade::vulkan::apology_frame_generation::report_original(result);
+#endif
 #ifdef _WIN32
 	g_in_dxgi_runtime = false;
 #endif

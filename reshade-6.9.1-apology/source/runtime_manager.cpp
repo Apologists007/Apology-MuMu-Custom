@@ -122,3 +122,14 @@ void reshade::present_effect_runtime(api::swapchain *swapchain)
 	if (const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime))
 		runtime->on_present();
 }
+
+#if APOLOGY_FRAME_GENERATION
+bool reshade::effect_runtime_overlay_visible(api::swapchain *swapchain)
+{
+#if RESHADE_GUI
+	if (const auto runtime = swapchain->get_private_data<reshade::runtime>(GUID_EffectRuntime))
+		return runtime->overlay_visible();
+#endif
+	return false;
+}
+#endif

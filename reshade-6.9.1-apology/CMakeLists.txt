@@ -32,6 +32,22 @@ add_subdirectory(deps)
 
 add_library(ReShade SHARED)
 
+set(APOLOGY_FRAME_GENERATION_LIB "" CACHE FILEPATH "Optional Windows x64 Ghostframe static library")
+if(APOLOGY_FRAME_GENERATION_LIB)
+  if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Apology Frame Generation requires Windows x64")
+  endif()
+  target_sources(ReShade PRIVATE
+    source/vulkan/apology_frame_generation.cpp
+    source/vulkan/apology_frame_generation.hpp
+    source/vulkan/apology_frame_generation_control.hpp
+  )
+  target_compile_definitions(ReShade PRIVATE APOLOGY_FRAME_GENERATION=1)
+  target_link_libraries(ReShade PRIVATE
+    "${APOLOGY_FRAME_GENERATION_LIB}" ntdll userenv ws2_32 dbghelp synchronization
+  )
+endif()
+
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   set(RESHADE_SUFFIX 64)
 else()

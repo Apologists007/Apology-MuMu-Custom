@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateRange(1,64)][int]$Jobs = 8)
+param([ValidateRange(1,64)][int]$Jobs = 8, [switch]$FrameGeneration)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -23,7 +23,22 @@ try {
         & .\shader-build.exe --binary $input $profiles[$shader] (Join-Path $PSScriptRoot "res\shaders\$shader.cso")
         if ($LASTEXITCODE) { throw "Direct3D shader compilation failed: $shader" }
     }
-    & cmake.exe -S $PSScriptRoot -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRESHADE_ADDON=1
+    $frameGenerationLib = ''
+    if ($FrameGeneration) {
+        $cargo = (Get-Command cargo.exe -ErrorAction Stop).Source
+        $crate = Join-Path $PSScriptRoot 'source\vulkan\ghostframe\Cargo.toml'
+        $cargoOutput = Join-Path $build 'ghostframe'
+        $originalRustFlags = $env:RUSTFLAGS
+        try {
+            $env:RUSTFLAGS = ("$originalRustFlags -C target-feature=+crt-static").Trim()
+            & $cargo build --locked --release --manifest-path $crate --target-dir $cargoOutput
+            if ($LASTEXITCODE) { throw 'Ghostframe build failed' }
+        } finally {
+            $env:RUSTFLAGS = $originalRustFlags
+        }
+        $frameGenerationLib = Join-Path $cargoOutput 'release\apology_ghostframe.lib'
+    }
+    & cmake.exe -S $PSScriptRoot -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRESHADE_ADDON=1 "-DAPOLOGY_FRAME_GENERATION_LIB=$frameGenerationLib"
     if ($LASTEXITCODE) { throw 'ReShade configuration failed' }
     & cmake.exe --build $build --parallel $Jobs
     if ($LASTEXITCODE) { throw 'ReShade build failed' }

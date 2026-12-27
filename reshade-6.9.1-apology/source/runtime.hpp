@@ -38,6 +38,9 @@ namespace reshade
 		bool on_init();
 		void on_reset();
 		void on_present();
+#if APOLOGY_FRAME_GENERATION && RESHADE_GUI
+		bool overlay_visible() const { return _show_overlay; }
+#endif
 		bool suspend_vulkan_swapchain();
 		bool resume_vulkan_swapchain();
 
