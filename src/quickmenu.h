@@ -823,7 +823,7 @@ private:
         auto *parent=stock->parentWidget();
         auto *layout=parent->layout();
         if (!layout) return;
-        auto *check=new QCheckBox(stock->text(),parent);
+        auto *check=new QCheckBox(QStringLiteral("FPS рендера"),parent);
         check->setObjectName("ApologyShowFps");
         check->setProperty("apologySwitch",true);
         check->setToolTip(QStringLiteral("FPS рендера Apology. Частота вывода на экран может отличаться."));
@@ -842,12 +842,7 @@ private:
         }
         stock->setProperty("apologyFpsReplaced",true);
         stock->hide();
-        check->setChecked(performance.settingsFpsEnabled());
-        connect(check,&QCheckBox::toggled,this,[this,check](bool enabled) {
-            if (performance.setSettingsFps(enabled)) return;
-            const QSignalBlocker block(check);
-            check->setChecked(performance.settingsFpsEnabled());
-        });
+        performance.bindSettingsFps(check);
         check->show();
     }
 

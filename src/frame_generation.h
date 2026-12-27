@@ -3,7 +3,7 @@
 #include "../reshade-6.9.1-apology/source/vulkan/apology_frame_generation_control.hpp"
 #include "crosshair_layer.h"
 
-#include <QCheckBox>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QSignalBlocker>
@@ -87,15 +87,20 @@ namespace apology_fg
         {
             setObjectName("PerformanceFrameGeneration");
             auto *layout = new QVBoxLayout(this);
-            toggle = new QCheckBox(QStringLiteral("Включить генерацию кадров"), this);
-            toggle->setObjectName("PerformanceFrameGenerationEnabled");
-            toggle->setProperty("apologySwitch", true);
-            layout->addWidget(toggle);
+            auto *modeLabel = new QLabel(QStringLiteral("Режим генерации"), this);
+            modeBox = new QComboBox(this);
+            modeBox->setObjectName("PerformanceFrameGenerationMode");
+            modeBox->addItem(QStringLiteral("Выкл."), int(mode::off));
+            modeBox->addItem(QStringLiteral("Авто"), int(mode::automatic));
+            modeBox->addItem(QStringLiteral("2×"), int(mode::double_rate));
+            modeLabel->setBuddy(modeBox);
+            layout->addWidget(modeLabel);
+            layout->addWidget(modeBox);
 
             auto *help = new QLabel(QStringLiteral(
-                "Ghostframe вставляет промежуточные кадры после эффектов ReShade, "
-                "когда у дисплея есть свободный интервал. Исходный FPS не ограничивается. "
-                "Прицел в центре берётся из исходного кадра."), this);
+                "Авто добавляет кадры Ghostframe в свободные интервалы дисплея. "
+                "2× подаёт исходные кадры с частотой до половины развёртки и добавляет по одному промежуточному. "
+                "На 180 Гц цель — 90 исходных и 90 сгенерированных кадров в секунду."), this);
             help->setWordWrap(true);
             layout->addWidget(help);
             state = new QLabel(this);
@@ -106,16 +111,19 @@ namespace apology_fg
             layout->addWidget(skips);
             layout->addStretch();
 
-            connect(toggle, &QCheckBox::toggled, this, [this](bool enabled) {
+            connect(modeBox, &QComboBox::currentIndexChanged, this, [this](int index) {
+                if (index < 0)
+                    return;
+                const auto selected = static_cast<mode>(modeBox->itemData(index).toInt());
                 if (const auto session = open_control(this->player_pid())) {
-                    if (enabled) {
+                    if (selected != mode::off) {
                         const auto crosshair = reticle::nativeConfig();
                         const double halfExtent = qAbs(crosshair.value("Gap").toDouble()) +
                             crosshair.value("Length").toDouble() + crosshair.value("Thickness").toDouble() / 2 +
                             (crosshair.value("OutlineEnabled").toBool() ? crosshair.value("OutlineThickness").toDouble() : 0);
                         session->set_crosshair_radius(DWORD(qCeil(qBound(24., halfExtent + 5, 128.))));
                     }
-                    session->set_enabled(enabled);
+                    session->set_mode(selected);
                 }
                 refresh();
             });
@@ -136,9 +144,10 @@ namespace apology_fg
         void refresh()
         {
             const auto session = open_control(player_pid());
-            const QSignalBlocker blocked(toggle);
-            toggle->setEnabled(bool(session));
-            toggle->setChecked(session && session->enabled());
+            const QSignalBlocker blocked(modeBox);
+            modeBox->setEnabled(bool(session));
+            const auto selected = session ? session->selected_mode() : mode::off;
+            modeBox->setCurrentIndex(modeBox->findData(int(selected)));
             state->setText(session ? description(*session) :
                 QStringLiteral("Доступно после запуска игры с совместимым Vulkan-выводом."));
             const auto counts = session ? session->totals() : control::counters{};
@@ -148,7 +157,7 @@ namespace apology_fg
         }
 
         std::function<DWORD()> player_pid;
-        QCheckBox *toggle;
+        QComboBox *modeBox;
         QLabel *state;
         QLabel *skips;
         QTimer update;

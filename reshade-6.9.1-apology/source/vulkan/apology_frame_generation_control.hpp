@@ -6,6 +6,12 @@
 
 namespace apology_fg
 {
+    enum class mode : LONG {
+        off,
+        automatic,
+        double_rate,
+    };
+
     enum class status : LONG {
         waiting,
         inactive_window,
@@ -31,7 +37,7 @@ namespace apology_fg
 
         static void name(wchar_t (&buffer)[64], DWORD pid)
         {
-            swprintf_s(buffer, L"Local\\ApologyFrameGeneration.v3.%lu", pid);
+            swprintf_s(buffer, L"Local\\ApologyFrameGeneration.v4.%lu", pid);
         }
 
         explicit control(HANDLE mapping) :
@@ -49,8 +55,13 @@ namespace apology_fg
         control &operator=(const control &) = delete;
 
         bool valid() const { return _data != nullptr; }
-        bool enabled() const { return InterlockedCompareExchange(_data, 0, 0) != 0; }
-        void set_enabled(bool enabled) const { InterlockedExchange(_data, enabled ? 1 : 0); }
+        mode selected_mode() const
+        {
+            const auto value = static_cast<mode>(read(0));
+            return value == mode::automatic || value == mode::double_rate ? value : mode::off;
+        }
+        bool enabled() const { return selected_mode() != mode::off; }
+        void set_mode(mode value) const { InterlockedExchange(_data, static_cast<LONG>(value)); }
         void add_generated() const { InterlockedIncrement(_data + 1); }
         void add_original() const { InterlockedIncrement(_data + 3); }
         void add_no_image() const { InterlockedIncrement(_data + 4); }

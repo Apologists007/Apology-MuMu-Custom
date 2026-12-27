@@ -47,8 +47,18 @@ int main(int argc,char **argv) {
     auto *performanceTabs=pane->findChild<QTabWidget *>();
     if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
     auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
-    auto *fgToggle=fg?fg->findChild<QCheckBox *>("PerformanceFrameGenerationEnabled"):nullptr;
-    if (!fgToggle || fgToggle->isEnabled() || performanceTabs->indexOf(fg)<0) return 21;
+    auto *fgMode=fg?fg->findChild<QComboBox *>("PerformanceFrameGenerationMode"):nullptr;
+    if (!fgMode || fgMode->isEnabled() || fgMode->count()!=3 || fgMode->currentData().toInt()!=0 ||
+        performanceTabs->indexOf(fg)<0) return 21;
+    auto *renderFps=pane->findChild<QCheckBox *>("PerformanceMetric0");
+    QCheckBox mirror;
+    controller.bindSettingsFps(&mirror);
+    if (!renderFps || renderFps->text()!=QStringLiteral("FPS рендера")) return 22;
+    const bool wasFps=renderFps->isChecked();
+    renderFps->click();
+    if (renderFps->isChecked()==wasFps || mirror.isChecked()!=renderFps->isChecked() ||
+        settings.value("performance/settingsFps").toBool()!=renderFps->isChecked()) return 23;
+    renderFps->setChecked(wasFps);
     auto *enabled=pane->findChild<QCheckBox *>("PerformanceEnabled");
     auto *save=pane->findChild<QPushButton *>("PerformanceSave");
     if (!enabled || enabled->isChecked() || !save) return 3;

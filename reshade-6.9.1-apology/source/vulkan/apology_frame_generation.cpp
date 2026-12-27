@@ -98,6 +98,8 @@ namespace reshade::vulkan
         size_t next_submission = 0;
         double source_interval = 0;
         double spare_slots = 0;
+        int64_t next_source = 0;
+        apology_fg::mode mode = apology_fg::mode::off;
         bool submitted = false;
 
         resources(device_impl *device, command_queue_impl *queue, size_t image_count) :
@@ -142,6 +144,20 @@ namespace reshade::vulkan
         {
             source_interval = 0;
             spare_slots = 0;
+            next_source = 0;
+        }
+
+        int64_t pace_source(int64_t now, int64_t display_period)
+        {
+            if (next_source > now)
+                wait_until(next_source);
+            const int64_t paced = counter();
+            // Keep the phase through small timer overshoots and rebase only if
+            // the application fell behind. Avoid drifting below half refresh.
+            if (!next_source || paced - next_source > display_period)
+                next_source = paced;
+            next_source += 2 * display_period;
+            return paced;
         }
 
         double available_slots(int64_t elapsed, int64_t display_period)
@@ -265,7 +281,8 @@ namespace reshade::vulkan
             return false;
         };
 
-        if (!control->enabled())
+        const auto selected = control->selected_mode();
+        if (selected == apology_fg::mode::off)
             return pause(apology_fg::status::waiting);
         if (_failed)
             return pause(apology_fg::status::initialization_failed);
@@ -302,17 +319,24 @@ namespace reshade::vulkan
         }
 
         auto &state = *_resources;
+        if (state.mode != selected) {
+            state.mode = selected;
+            pause(apology_fg::status::waiting);
+        }
         const auto display_period = frequency() / state.refresh;
-        const auto now = counter();
+        const bool double_rate = selected == apology_fg::mode::double_rate;
+        const auto arrival = counter();
+        const auto now = double_rate ? state.pace_source(arrival, display_period) : arrival;
         const auto elapsed = _last_present ? now - _last_present : 0;
         _last_present = now;
         if (elapsed <= 0 || elapsed > frequency() / 20) {
-            state.reset_pacing();
+            if (elapsed != 0)
+                state.reset_pacing();
             _has_history = false;
             control->set_status(apology_fg::status::waiting);
             return false;
         }
-        const double available = state.available_slots(elapsed, display_period);
+        const double available = double_rate ? 1.0 : state.available_slots(elapsed, display_period);
         if (available == 0) {
             state.spare_slots = 0;
             _has_history = false;

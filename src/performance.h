@@ -229,7 +229,7 @@ class Controller final : public QObject {
 public:
     Controller() : options(Options::read()) {
         QSettings settings(profileFile(),QSettings::IniFormat);
-        settingsFps=settings.value("performance/settingsFps",false).toBool();
+        settingsFps=settings.value("performance/settingsFps",options.enabled && options.has(Fps)).toBool();
         benchmarkBind=QKeySequence::fromString(settings.value("performance/benchmarkBind").toString(),QKeySequence::PortableText);
         duration=settings.value("performance/benchmarkDuration",60).toInt();
         if (duration!=0 && duration!=30 && duration!=60 && duration!=120) duration=60;
@@ -292,6 +292,17 @@ public:
 
     bool settingsFpsEnabled() const { return settingsFps; }
 
+    void bindSettingsFps(QCheckBox *check) {
+        fpsControls.removeIf([](const QPointer<QCheckBox> &control) {return control.isNull();});
+        fpsControls.append(check);
+        check->setChecked(settingsFps);
+        connect(check,&QCheckBox::toggled,this,[this,check](bool enabled) {
+            if (setSettingsFps(enabled)) return;
+            const QSignalBlocker blocked(check);
+            check->setChecked(settingsFps);
+        });
+    }
+
     bool setSettingsFps(bool enabled) {
         if (settingsFps==enabled) return true;
         QSettings settings(profileFile(),QSettings::IniFormat);
@@ -299,6 +310,11 @@ public:
         settings.sync();
         if (settings.status()!=QSettings::NoError) return false;
         settingsFps=enabled;
+        for (const auto &check : fpsControls) {
+            if (!check) continue;
+            const QSignalBlocker blocked(check.data());
+            check->setChecked(enabled);
+        }
         hideHud();
         if (enabled && monitor && !workerBenchmark && !(monitorMask & (1u<<Fps))) {
             ++generation;
@@ -411,12 +427,15 @@ public:
             if (i==ReservedMetric) continue;
             auto *flag=new QCheckBox(QString::fromUtf8(settingsLabels[i]),fields);
             flag->setObjectName(QStringLiteral("PerformanceMetric%1").arg(i));
-            flag->setChecked(options.has(Metric(i)));
+            if (i==Fps) bindSettingsFps(flag);
+            else flag->setChecked(options.has(Metric(i)));
             if (i==CpuTemp || i==CpuWatts || i==CpuClock || i==CpuHotCore || i==CpuThrottle)
                 flag->setToolTip(lastCpuStatus.isEmpty()?sensorReason():lastCpuStatus);
             else if (i==GpuTemp || i==GpuClock || i==GpuWatts || i==GpuThrottle)
                 flag->setToolTip(QStringLiteral("NVML или однозначно сопоставленный GPU LibreHardwareMonitor. Недоступный датчик: н/д."));
-            else if (i==Fps || i==FrameTime)
+            else if (i==Fps)
+                flag->setToolTip(QStringLiteral("Показывает FPS рендера Apology. Эта галочка действует сразу и отдельно от остальных метрик."));
+            else if (i==FrameTime)
                 flag->setToolTip(QStringLiteral("Нужен счётчик кадров поддерживаемой версии игрового рендерера."));
             flags[i]=flag;
             form->addWidget(flag,5+entry/2,2*(entry%2),1,2);
@@ -613,7 +632,7 @@ private:
         }
     }
     quint32 hudMask() const {
-        return (options.enabled?options.mask:0u) | (settingsFps?(1u<<Fps):0u);
+        return (options.enabled?(options.mask & ~(1u<<Fps)):0u) | (settingsFps?(1u<<Fps):0u);
     }
 
     bool wantsHud() const {return active && (hudMask() || fgHud);}
@@ -698,6 +717,7 @@ private:
     Options options;
     QPointer<QWidget> window;
     QPointer<Hud> hud;
+    QList<QPointer<QCheckBox>> fpsControls;
     QString lastCpuStatus;
     Monitor *monitor=nullptr;
     quint32 monitorMask=0;
