@@ -307,7 +307,7 @@ private:
             qApp->setStyle(style);
         }
         const auto colors = palette();
-        style->setTheme(colors, glow > 0);
+        style->setTheme(colors, glow > 0, animated);
         qApp->setPalette(gothic::qtPalette(qApp->palette(), colors));
         qApp->setStyleSheet(gothic::sheet(colors));
         for (auto *w : QApplication::topLevelWidgets()) {
@@ -368,7 +368,8 @@ private:
             const bool hover = tabs->underMouse() && rect.contains(tabs->mapFromGlobal(QCursor::pos()));
             const auto colors = palette();
             const bool enabled = tabs->isEnabled() && tabs->isTabEnabled(i);
-            gothic::plate(p, rect, colors, selected, hover, selected && tabs->hasFocus(), enabled, glow > 0);
+            gothic::plate(p, rect, colors, selected, hover, selected && tabs->hasFocus(), enabled, glow > 0,
+                          gothic::PlateFace::Tab);
             p.setPen(!enabled ? QColor("#9d94a5") : selected ? gothic::ink(colors.accent) : QColor("#d4ccd9"));
             const auto textRect = rect.adjusted(12,0,-28,0);
             p.drawText(textRect,Qt::AlignLeft|Qt::AlignVCenter,
@@ -383,11 +384,8 @@ private:
         const auto colors = palette();
         const bool selected = button->isChecked() && !button->property("apologyCpuPageActive").toBool();
         const QRectF r = QRectF(button->rect()).adjusted(1,1,-1,-1);
-        if (selected || button->underMouse() || button->hasFocus()) {
-            const QRectF plate = r.adjusted(0,0,-2,0);
-            gothic::plate(p, plate, colors, selected, button->underMouse(), button->hasFocus(),
-                          button->isEnabled(), glow > 0);
-        }
+        gothic::plate(p, r.adjusted(0,0,-2,0), colors, selected, button->underMouse(), button->hasFocus(),
+                      button->isEnabled(), glow > 0, gothic::PlateFace::Sidebar);
         if (selected) {
             p.setPen(Qt::NoPen);
             p.setBrush(gothic::ink(colors.accent));
@@ -502,6 +500,9 @@ private:
         }
         QPainter painter(widget);
         gothic::frame(painter, area.adjusted(1.5, 1.5, -1.5, -1.5), palette());
+        const qreal width = qMin(200., area.width() / 3);
+        gothic::drawOrnament(painter, gothic::Sprite::header_settings,
+                            QRectF(area.center().x() - width / 2, area.bottom() - 24, width, 22), liveAccent());
     }
 
     void drawHome(QWidget *widget) {
@@ -712,6 +713,7 @@ private:
         connect(effects,&QCheckBox::toggled,panel,[this](bool on) {
             animated = on;
             persist();
+            if (style) style->setTheme(palette(), glow > 0, animated);
             repaintDecorations();
         });
         connect(rate,&QSpinBox::valueChanged,panel,[this](int value) {

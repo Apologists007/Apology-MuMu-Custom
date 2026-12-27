@@ -121,6 +121,9 @@ protected:
             fill.setAlpha(qRound(opacity*2.55));
             painter.setBrush(fill);
             painter.drawPath(gothic::bevel(bounds,6));
+            painter.setOpacity(opacity / 100.);
+            gothic::drawArt(painter, gothic::Sprite::hud_plate, bounds, accent);
+            painter.setOpacity(1.);
         }
         const auto metrics=fontMetrics();
         int y=7+metrics.ascent();

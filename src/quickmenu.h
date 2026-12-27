@@ -40,6 +40,7 @@ public:
             settings.value("appearance/primary",QColor("#b9c2d3")).value<QColor>(),
             settings.value("appearance/secondary",QColor("#545467")).value<QColor>());
         rgb = settings.value("appearance/rgb",false).toBool();
+        animateDecorations = settings.value("appearance/animated",true).toBool();
         speed = qBound(1,settings.value("appearance/speed",32).toInt(),100);
         glow = qBound(0,settings.value("appearance/glow",28).toInt(),100);
         image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg"});
@@ -73,10 +74,14 @@ public:
         exit->setObjectName("QuickClose");
         exit->setFixedWidth(36);
         exit->setAccessibleName(QStringLiteral("Закрыть быстрые настройки"));
+        const auto closeIcon = gothic::artIcon(gothic::Sprite::icon_close, colors.accent);
+        if (!closeIcon.isNull()) { exit->setIcon(closeIcon); exit->setIconSize(QSize(17,17)); exit->setText({}); }
         exit->setAutoDefault(false);
         header->addWidget(exit);
         layout->addLayout(header);
-        layout->addWidget(gothic::separator(this));
+        headerRule = new QWidget(this);
+        headerRule->setFixedHeight(15);
+        layout->addWidget(headerRule);
         connect(exit,&QPushButton::clicked,this,std::move(close));
         connect(bind,&QPushButton::clicked,this,std::move(editBind));
 
@@ -188,7 +193,7 @@ public:
         pending.setSingleShot(true);
         connect(&pending,&QTimer::timeout,this,[this] { flushSensitivity(); });
         senseScroll->setWidget(sense);
-        tabs->addTab(senseScroll,"Sensitivity");
+        tabs->addTab(senseScroll,gothic::artIcon(gothic::Sprite::icon_sensitivity, colors.accent),"Sensitivity");
 
         crosshair = new QWidget(tabs);
         crosshair->setObjectName("QuickCrosshair");
@@ -199,12 +204,12 @@ public:
         notice->setWordWrap(true);
         notice->setAlignment(Qt::AlignCenter);
         crossLayout->addWidget(notice,1);
-        tabs->addTab(crosshair,"Crosshair");
+        tabs->addTab(crosshair,gothic::artIcon(gothic::Sprite::icon_crosshair, colors.accent),"Crosshair");
         if (performancePane) {
             auto *slot=new QWidget(tabs);
             auto *body=new QVBoxLayout(slot);
             body->setContentsMargins(0,0,0,0);
-            const int index=tabs->addTab(slot,QStringLiteral("Performance"));
+            const int index=tabs->addTab(slot,gothic::artIcon(gothic::Sprite::icon_performance, colors.accent),QStringLiteral("Performance"));
             connect(tabs,&QTabWidget::currentChanged,slot,
                 [slot,body,index,create=std::move(performancePane)](int selected) {
                     if (selected==index && body->count()==0) body->addWidget(create(slot));
@@ -216,7 +221,7 @@ public:
             scroll->viewport()->setObjectName("QuickCaptureViewport");
             scroll->setFrameShape(QFrame::NoFrame);
             scroll->setWidgetResizable(true);
-            const int index = tabs->addTab(scroll, QStringLiteral("Запись"));
+            const int index = tabs->addTab(scroll,gothic::artIcon(gothic::Sprite::icon_recording, colors.accent),QStringLiteral("Запись"));
             connect(tabs,&QTabWidget::currentChanged,scroll,
                 [scroll,index,create=std::move(capturePane)](int selected) {
                     if (selected == index && !scroll->widget()) scroll->setWidget(create(scroll));
@@ -226,7 +231,7 @@ public:
             auto *slot=new QWidget(tabs);
             auto *body=new QVBoxLayout(slot);
             body->setContentsMargins(0,0,0,0);
-            const int index=tabs->addTab(slot,QStringLiteral("Звуки"));
+            const int index=tabs->addTab(slot,gothic::artIcon(gothic::Sprite::icon_sound, colors.accent),QStringLiteral("Звуки"));
             connect(tabs,&QTabWidget::currentChanged,slot,
                 [slot,body,index,create=std::move(soundsPane)](int selected) {
                     if (selected==index && body->count()==0) body->addWidget(create(slot));
@@ -240,6 +245,13 @@ public:
             if (!isVisible()) {animation.stop(); return;}
             phase=std::fmod(phase+.002+speed*.00021,1.);
             update();
+        });
+        reveal.setDuration(155);
+        reveal.setStartValue(.25);
+        reveal.setEndValue(1.);
+        reveal.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&reveal, &QVariantAnimation::valueChanged, this, [this] {
+            if (isVisible()) update();
         });
     }
 
@@ -283,9 +295,11 @@ protected:
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
         if (rgb) animation.start();
+        if (animateDecorations) reveal.start();
     }
     void hideEvent(QHideEvent *event) override {
         animation.stop();
+        reveal.stop();
         pending.stop();
         QWidget::hideEvent(event);
     }
@@ -314,7 +328,12 @@ protected:
         painter.fillRect(area, shade);
         auto frameColors = colors;
         frameColors.accent = accent;
+        if (reveal.state() == QAbstractAnimation::Running) painter.setOpacity(reveal.currentValue().toReal());
         gothic::frame(painter, area.adjusted(1.5,1.5,-1.5,-1.5), frameColors, 21);
+        const QRectF band(headerRule->geometry());
+        const qreal ornamentWidth = qMin(236., band.width() * .58);
+        gothic::drawOrnament(painter, gothic::Sprite::header_f6,
+                            QRectF(band.center().x() - ornamentWidth / 2, band.center().y() - 15, ornamentWidth, 30), accent);
     }
 
 private:
@@ -323,14 +342,17 @@ private:
     WallpaperSource image;
     WallpaperFrame frame;
     bool rgb=false;
+    bool animateDecorations=false;
     bool sensitivityReady=false;
     int speed=32,glow=28;
     double phase=0;
     QTimer pending,animation;
+    QVariantAnimation reveal;
     QPointF baseline;
     SensitivityValues lastApplied;
     QDoubleSpinBox *inputs[3]{};
     QTabWidget *tabs;
+    QWidget *headerRule;
     QWidget *crosshair;
     QLabel *notice,*feedback;
     QPushButton *bind;

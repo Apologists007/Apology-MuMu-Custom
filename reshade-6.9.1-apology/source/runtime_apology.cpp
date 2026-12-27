@@ -6,6 +6,8 @@
 #include "runtime.hpp"
 #include "runtime_effect.hpp"
 #include "apology_library.hpp"
+#include "apology_skin.hpp"
+#include "dll_resources.hpp"
 #include "imgui_widgets.hpp"
 #include "addon_manager.hpp"
 #include <stb_image.h>
@@ -23,6 +25,63 @@ extern bool resolve_path(fs::path &, std::error_code &, const fs::path &);
 extern std::vector<fs::path> find_files(const std::vector<fs::path> &, std::initializer_list<fs::path>);
 
 thread_local bool g_apology_widget_skin = false;
+
+namespace
+{
+struct skin_state
+{
+	ImTextureID texture = ImTextureID_Invalid;
+	ImVec4 accent = {};
+	bool animated = false;
+};
+thread_local skin_state current_skin;
+
+bool paint_sprite(ImDrawList *draw, blood_gothic::Sprite sprite, blood_gothic::Rect target,
+	ImVec4 accent, float opacity, bool tint = true)
+{
+	if (current_skin.texture == ImTextureID_Invalid || target.w <= 0 || target.h <= 0)
+		return false;
+	const auto &part = blood_gothic::slice(sprite);
+	const auto uv = [](float x, float y) { return ImVec2(x / blood_gothic::atlasWidth, y / blood_gothic::atlasHeight); };
+	const ImU32 base = ImGui::GetColorU32(ImVec4(1, 1, 1, opacity));
+	accent.w *= opacity;
+	const ImU32 highlight = ImGui::GetColorU32(accent);
+	blood_gothic::quads(sprite, target, [&](blood_gothic::Rect dst, blood_gothic::Rect src) {
+		const ImVec2 min(dst.x, dst.y), max(dst.x + dst.w, dst.y + dst.h);
+		draw->AddImage(current_skin.texture, min, max, uv(part.x + src.x, part.y + src.y),
+			uv(part.x + src.x + src.w, part.y + src.y + src.h), base);
+		if (tint && part.maskX >= 0)
+			draw->AddImage(current_skin.texture, min, max, uv(part.maskX + src.x, part.maskY + src.y),
+				uv(part.maskX + src.x + src.w, part.maskY + src.y + src.h), highlight);
+	});
+	return true;
+}
+}
+
+bool apology_skin::paint(ImDrawList *draw, Sprite sprite, const ImVec2 &min, const ImVec2 &max, bool hovered, bool tint)
+{
+	if (!g_apology_widget_skin || !paint_sprite(draw, sprite, {min.x, min.y, max.x - min.x, max.y - min.y},
+		current_skin.accent, 1.0f, tint))
+		return false;
+	if (hovered)
+	{
+		ImVec4 color = current_skin.accent;
+		color.w = .6f;
+		draw->AddLine(ImVec2(min.x + 7, min.y + 3), ImVec2(max.x - 7, min.y + 3), ImGui::GetColorU32(color));
+		const float phase = GImGui->HoveredIdTimer / .145f;
+		if (current_skin.animated && phase > 0 && phase < 1)
+		{
+			color.w = .16f * std::sin(3.14159265f * phase);
+			const ImU32 glow = ImGui::GetColorU32(color), clear = glow & ~IM_COL32_A_MASK;
+			const float x = ImLerp(min.x, max.x, phase);
+			draw->PushClipRect(min + ImVec2(5, 4), max - ImVec2(5, 4), true);
+			draw->AddRectFilledMultiColor(ImVec2(x - 22, min.y + 4), ImVec2(x, max.y - 4), clear, glow, glow, clear);
+			draw->AddRectFilledMultiColor(ImVec2(x, min.y + 4), ImVec2(x + 22, max.y - 4), glow, clear, clear, glow);
+			draw->PopClipRect();
+		}
+	}
+	return true;
+}
 
 static const char *const themes[] = { "Как в Apology", "Obsidian", "Dragon Blood", "Royal Gold", "Amethyst", "Custom" };
 static const char *const rgb_modes[] = { "Как в Apology", "Выключен", "Включён" };
@@ -46,10 +105,12 @@ struct apology_style_scope
 	ImGuiStyle &style = ImGui::GetStyle();
 	const ImGuiStyle previous_style = style;
 	const bool previous_skin = g_apology_widget_skin;
+	const skin_state previous_art = current_skin;
 
-	explicit apology_style_scope(ImVec4 accent)
+	explicit apology_style_scope(ImVec4 accent, ImTextureID texture, bool animated)
 	{
 		g_apology_widget_skin = true;
+		current_skin = { texture, accent, animated };
 		const auto tint = [accent](int r, int g, int b, float amount) {
 			return ImVec4(r / 255.f + accent.x * amount, g / 255.f + accent.y * amount, b / 255.f + accent.z * amount, 1.f);
 		};
@@ -106,6 +167,7 @@ struct apology_style_scope
 	{
 		style = previous_style;
 		g_apology_widget_skin = previous_skin;
+		current_skin = previous_art;
 	}
 };
 
@@ -126,7 +188,7 @@ void same_line_for_button(const char *label)
 		ImGui::SameLine();
 }
 
-void draw_apology_header(ImFont *heading, ImFont *body, const std::string &shortcut, ImU32 accent)
+void draw_apology_header(ImFont *heading, ImFont *body, const std::string &shortcut, ImVec4 accent_color, float reveal)
 {
 	const ImGuiWindow *window = ImGui::GetCurrentWindowRead();
 	const ImRect title = window->TitleBarRect();
@@ -135,14 +197,28 @@ void draw_apology_header(ImFont *heading, ImFont *body, const std::string &short
 	const ImU32 steel = IM_COL32(163, 152, 182, 255);
 	const ImU32 edge = IM_COL32(99, 82, 120, 255);
 	const ImU32 shadow = IM_COL32(21, 15, 30, 255);
+	const ImU32 accent = ImGui::GetColorU32(accent_color);
 	const float cy = title.GetCenter().y;
 	const ImVec2 crest(top.x + 39, cy);
 
 	draw->PushClipRect(window->OuterRectClipped.Min, window->OuterRectClipped.Max);
 	draw->AddRectFilledMultiColor(title.Min + ImVec2(1, 1), title.Max - ImVec2(1, 0),
 		IM_COL32(39, 29, 53, 255), shadow, IM_COL32(28, 20, 39, 255), IM_COL32(23, 17, 32, 255));
-	draw->AddRect(top + ImVec2(5, 5), bottom - ImVec2(5, 5), IM_COL32(55, 45, 67, 255));
-	for (const float x : { top.x + 5, bottom.x - 5 })
+	if (current_skin.texture != ImTextureID_Invalid)
+	{
+		blood_gothic::windowFrame({ top.x, top.y, window->Size.x, window->Size.y }, 52.f,
+			[&](blood_gothic::Sprite sprite, blood_gothic::Rect part) {
+				paint_sprite(draw, sprite, part, current_skin.accent, reveal);
+			});
+		const float width = ImClamp(window->Size.x - 540.f, 0.f, 240.f);
+		if (width > 96.f)
+			paint_sprite(draw, blood_gothic::Sprite::header_reshade,
+				{ title.GetCenter().x - width / 2, cy - width * .09375f, width, width * .1875f }, accent_color, reveal);
+	}
+	else
+	{
+		draw->AddRect(top + ImVec2(5, 5), bottom - ImVec2(5, 5), IM_COL32(55, 45, 67, 255));
+		for (const float x : { top.x + 5, bottom.x - 5 })
 		for (const float y : { top.y + 5, bottom.y - 5 })
 		{
 			const float dx = x < title.GetCenter().x ? 1.f : -1.f;
@@ -150,6 +226,7 @@ void draw_apology_header(ImFont *heading, ImFont *body, const std::string &short
 			draw->AddLine(ImVec2(x, y + 13 * dy), ImVec2(x + 13 * dx, y), steel);
 			diamond(draw, ImVec2(x + 7 * dx, y + 7 * dy), 2.5f, steel);
 		}
+	}
 
 	// The winged A echoes the existing Apology icon in a small, single-color crest.
 	for (const float side : { -1.f, 1.f })
@@ -196,7 +273,7 @@ void reshade::runtime::draw_apology()
 	}
 
 	int app_theme = 0, speed = 32;
-	bool app_rgb = false;
+	bool app_rgb = false, animated = true;
 	float inherited_color[3] = { _apology_custom[0], _apology_custom[1], _apology_custom[2] };
 	if (const fs::path config = apology_profile(); !config.empty())
 	{
@@ -204,6 +281,7 @@ void reshade::runtime::draw_apology()
 		profile.get("appearance", "theme", app_theme);
 		profile.get("appearance", "speed", speed);
 		profile.get("appearance", "rgb", app_rgb);
+		profile.get("appearance", "animated", animated);
 		if (std::string custom_color; profile.get("appearance", "primary", custom_color))
 			library::qt_color(custom_color, inherited_color);
 	}
@@ -222,7 +300,7 @@ void reshade::runtime::draw_apology()
 		ImGui::ColorConvertHSVtoRGB(std::fmod(ImGui::GetTime() * (.05 + .001 * std::clamp(speed, 1, 100)), 1.),
 			.43f, .93f, crest_accent.x, crest_accent.y, crest_accent.z);
 
-	const apology_style_scope gothic(ImLerp(ImVec4(ImColor(179, 142, 223)), accent, .28f));
+	const apology_style_scope gothic(accent, load_apology_skin().handle, animated);
 	ImFont *heading = ImGui::GetFont();
 	ImFont *body = heading;
 	for (ImFont *font : ImGui::GetIO().Fonts->Fonts)
@@ -245,7 +323,9 @@ void reshade::runtime::draw_apology()
 	ImGui::PopStyleColor();
 	if (visible)
 	{
-		draw_apology_header(heading, body, imgui::key_name(_overlay_key_data), ImGui::GetColorU32(crest_accent));
+		if (ImGui::IsWindowAppearing()) _apology_skin_opened = ImGui::GetTime();
+		const float reveal = animated ? ImLerp(.25f, 1.f, ImSaturate(static_cast<float>(ImGui::GetTime() - _apology_skin_opened) / .155f)) : 1.f;
+		draw_apology_header(heading, body, imgui::key_name(_overlay_key_data), crest_accent, reveal);
 		ImGui::PushFont(body, std::max(15.f, _font_size));
 		if (!_apology_status.empty())
 			ImGui::TextWrapped("%s", _apology_status.c_str());
@@ -272,6 +352,47 @@ void reshade::runtime::draw_apology()
 	}
 	ImGui::End();
 	ImGui::PopFont();
+}
+
+reshade::api::resource_view reshade::runtime::load_apology_skin()
+{
+	if (_apology_skin_attempted) return _apology_skin_view;
+	_apology_skin_attempted = true;
+	const auto resource = resources::load_data_resource(IDB_APOLOGY_BLOOD_GOTHIC);
+	int width = 0, height = 0;
+	const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+		resource.data ? stbi_load_from_memory(static_cast<const stbi_uc *>(resource.data), static_cast<int>(resource.data_size),
+			&width, &height, nullptr, STBI_rgb_alpha) : nullptr, stbi_image_free);
+	if (!pixels || width != blood_gothic::atlasWidth || height != blood_gothic::atlasHeight)
+		return {};
+	constexpr auto format = api::format::r8g8b8a8_unorm;
+	const api::subresource_data data = { pixels.get(), static_cast<uint32_t>(width * 4), static_cast<uint32_t>(width * height * 4) };
+	if (_device->create_resource(api::resource_desc(width, height, 1, 1, format, 1, api::memory_heap::default_,
+			api::resource_usage::shader_resource | api::resource_usage::copy_dest), &data,
+			api::resource_usage::shader_resource, &_apology_skin_texture) &&
+		!_device->create_resource_view(_apology_skin_texture, api::resource_usage::shader_resource,
+			api::resource_view_desc(format), &_apology_skin_view))
+	{
+		_device->destroy_resource(_apology_skin_texture);
+		_apology_skin_texture = {};
+	}
+	return _apology_skin_view;
+}
+
+void reshade::runtime::release_apology_skin()
+{
+	if (_apology_skin_view != 0)
+	{
+		_graphics_queue->wait_idle();
+		_device->destroy_resource_view(_apology_skin_view);
+		_apology_skin_view = {};
+	}
+	if (_apology_skin_texture != 0)
+	{
+		_device->destroy_resource(_apology_skin_texture);
+		_apology_skin_texture = {};
+	}
+	_apology_skin_attempted = false;
 }
 
 void reshade::runtime::refresh_apology_library()

@@ -9,6 +9,7 @@
 #include <imgui_internal.h>
 #include "reshade.hpp"
 #include "../res/fonts/forkawesome.h"
+#include <algorithm>
 #include <filesystem>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 
 static reshade::api::effect_runtime *runtime = nullptr;
 static unsigned int overlay_frames = 0, openings = 0;
+static bool skin_draw_seen = false;
 static bool on_open(reshade::api::effect_runtime *, bool open, reshade::api::input_source)
 {
 	if (open) ++openings;
@@ -115,6 +117,10 @@ static void on_overlay(reshade::api::effect_runtime *)
 	{
 		if (!window->Active || std::string_view(window->Name) != "APOLOGY  /  ReShade###ApologyReShade")
 			continue;
+		// The header and controls use an uploaded sprite atlas alongside the ImGui font atlas.
+		skin_draw_seen |= std::any_of(window->DrawList->CmdBuffer.begin(), window->DrawList->CmdBuffer.end(), [](const ImDrawCmd &command) {
+			return command.ElemCount != 0 && command.TexRef._TexData == nullptr && command.TexRef._TexID != ImTextureID_Invalid;
+		});
 		for (int i = 0; i < state.TabBars.GetMapSize(); ++i)
 		{
 			const auto tab_bar = state.TabBars.TryGetMapData(i);
@@ -206,6 +212,8 @@ static void test_effect()
 	REQUIRE(openings == (restart ? 1u : 2u));
 	REQUIRE(restart || bind_sent);
 	REQUIRE(save_pressed);
+	REQUIRE(skin_draw_seen);
+	std::puts("Apology skin used a separate uploaded texture.");
 	std::printf("Presets imported: %u, dependency and apply checks passed: %u\n", import_step, application_step);
 	REQUIRE(restart || (import_step == 2 && application_step == 2));
 	REQUIRE(runtime->get_technique_state(technique));

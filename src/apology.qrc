@@ -1,6 +1,11 @@
 <RCC>
   <qresource prefix="/apology">
     <file>apology-icon.png</file>
+    <file alias="blood-gothic.png">../artwork/blood-gothic/atlas.png</file>
+    <file alias="blood-input.png">../artwork/blood-gothic/qt-input.png</file>
+    <file alias="blood-dropdown.png">../artwork/blood-gothic/qt-dropdown.png</file>
+    <file alias="blood-panel.png">../artwork/blood-gothic/qt-panel.png</file>
+    <file alias="blood-scrollbar.png">../artwork/blood-gothic/qt-scrollbar.png</file>
     <file alias="sounds/keyboard/clacky/backspace-down-01.wav">../soundpacks/keyboard/clacky/backspace-down-01.wav</file>
     <file alias="sounds/keyboard/clacky/backspace-down-02.wav">../soundpacks/keyboard/clacky/backspace-down-02.wav</file>
     <file alias="sounds/keyboard/clacky/backspace-down-03.wav">../soundpacks/keyboard/clacky/backspace-down-03.wav</file>

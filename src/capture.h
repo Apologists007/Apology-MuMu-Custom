@@ -25,6 +25,19 @@
 
 namespace apology_capture {
 
+class RecordingLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        {
+            QPainter painter(this);
+            gothic::drawArt(painter, gothic::Sprite::recording_plate, rect(), QColor("#e06062"));
+        }
+        QLabel::paintEvent(event);
+    }
+};
+
 class Controller final : public QObject {
 public:
     Controller() : settings(QFileInfo(profileFile()).absolutePath()+"/capture.ini", QSettings::IniFormat) {
@@ -331,12 +344,11 @@ private:
         for (const auto &widget : options) if (widget) widget->setEnabled(state==Idle);
         if (state!=Recording) return;
         if (!indicator && game && showIndicator) {
-            indicator=new QLabel(game,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowTransparentForInput|
+            indicator=new RecordingLabel(game,Qt::Tool|Qt::FramelessWindowHint|Qt::WindowTransparentForInput|
                 Qt::WindowDoesNotAcceptFocus|Qt::WindowStaysOnTopHint);
             indicator->setAttribute(Qt::WA_ShowWithoutActivating);
             indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
-            indicator->setStyleSheet("QLabel { color:#ffb4b4; background:#231b22; padding:5px 9px;"
-                                     " border:1px solid #8f3848; border-radius:0; }");
+            indicator->setStyleSheet("QLabel { color:#ffcccc; background:transparent; padding:5px 13px; }");
             SetWindowDisplayAffinity(reinterpret_cast<HWND>(indicator->winId()),WDA_EXCLUDEFROMCAPTURE);
         }
         if (indicator) {

@@ -65,6 +65,7 @@ MAIN_ICON               ICON                    "main_icon.ico"
 
 #if !defined(RESHADE_FXC)
 IDB_MAIN_ICON           RCDATA                  "main_icon_small.png"
+IDB_APOLOGY_BLOOD_GOTHIC RCDATA                  "..\\..\\artwork\\blood-gothic\\atlas.png"
 
 IDR_COPY_PS             RCDATA                  "shaders\\copy_ps.cso"
 

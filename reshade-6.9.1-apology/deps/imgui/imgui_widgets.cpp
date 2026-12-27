@@ -43,6 +43,7 @@ Index of this file:
 #include "imgui.h"
 #ifndef IMGUI_DISABLE
 #include "imgui_internal.h"
+#include "../../source/apology_skin.hpp"
 
 // System includes
 #include <stdint.h>     // intptr_t
@@ -789,6 +790,7 @@ bool ImGui::ButtonBehavior(const ImRect& bb, ImGuiID id, bool* out_hovered, bool
 }
 
 extern thread_local bool g_apology_widget_skin;
+using apology_skin::Sprite;
 
 static void ApologyDiamond(ImDrawList* draw_list, ImVec2 center, float radius, ImU32 fill, ImU32 edge)
 {
@@ -828,7 +830,13 @@ bool ImGui::ButtonEx(const char* label, const ImVec2& size_arg, ImGuiButtonFlags
     // Render
     const ImU32 col = GetColorU32((held && hovered) ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
     RenderNavCursor(bb, id);
-    if (g_apology_widget_skin)
+    const Sprite button_art = (held && hovered) ? Sprite::button_long_active :
+        size.x <= size.y * 1.25f ? Sprite::button_square : Sprite::button_long_normal;
+    if (apology_skin::paint(window->DrawList, button_art, bb.Min, bb.Max, hovered))
+    {
+        RenderNavCursor(bb, id);
+    }
+    else if (g_apology_widget_skin)
     {
         const float cut = ImMin(9.0f, ImMin(bb.GetWidth() * 0.25f, bb.GetHeight() * 0.5f));
         const ImVec2 points[] = {
@@ -1163,7 +1171,8 @@ bool ImGui::ScrollbarEx(const ImRect& bb_frame, ImGuiID id, ImGuiAxis axis, ImS6
         grab_rect = ImRect(ImLerp(bb.Min.x, bb.Max.x, grab_v_norm), bb.Min.y, ImLerp(bb.Min.x, bb.Max.x, grab_v_norm) + grab_h_pixels, bb.Max.y);
     else
         grab_rect = ImRect(bb.Min.x, ImLerp(bb.Min.y, bb.Max.y, grab_v_norm), bb.Max.x, ImLerp(bb.Min.y, bb.Max.y, grab_v_norm) + grab_h_pixels);
-    window->DrawList->AddRectFilled(grab_rect.Min, grab_rect.Max, grab_col, style.ScrollbarRounding);
+    if (axis != ImGuiAxis_Y || !apology_skin::paint(window->DrawList, Sprite::scrollbar_thumb, grab_rect.Min, grab_rect.Max))
+        window->DrawList->AddRectFilled(grab_rect.Min, grab_rect.Max, grab_col, style.ScrollbarRounding);
 
     return held;
 }
@@ -1331,7 +1340,15 @@ bool ImGui::Checkbox(const char* label, bool* v)
         RenderNavCursor(total_bb, id);
         ImU32 bg_col = GetColorU32((held && hovered) ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : (mixed_value || checked) ? ImGuiCol_CheckboxSelectedBg : ImGuiCol_FrameBg);
         ImU32 check_col = GetColorU32(ImGuiCol_CheckMark);
-        if (g_apology_widget_skin)
+        if (apology_skin::paint(window->DrawList, checked && !mixed_value ? Sprite::checkbox_checked : Sprite::checkbox_unchecked,
+            check_bb.Min, check_bb.Max, hovered))
+        {
+            const ImVec2 center = check_bb.GetCenter();
+            if (mixed_value)
+                window->DrawList->AddLine(center - ImVec2(3, 0), center + ImVec2(3, 0), check_col, 2.0f);
+            RenderNavCursor(total_bb, id);
+        }
+        else if (g_apology_widget_skin)
         {
             const ImVec2 center = check_bb.GetCenter();
             ApologyDiamond(window->DrawList, center, square_sz * 0.34f, bg_col,
@@ -2031,17 +2048,30 @@ bool ImGui::BeginCombo(const char* label, const char* preview_value, ImGuiComboF
     const ImU32 frame_col = GetColorU32(hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
     const float value_x2 = ImMax(bb.Min.x, bb.Max.x - arrow_size);
     RenderNavCursor(bb, id);
-    if (!(flags & ImGuiComboFlags_NoPreview))
-        window->DrawList->AddRectFilled(bb.Min, ImVec2(value_x2, bb.Max.y), frame_col, style.FrameRounding, (flags & ImGuiComboFlags_NoArrowButton) ? ImDrawFlags_RoundAll : ImDrawFlags_RoundLeft);
-    if (!(flags & ImGuiComboFlags_NoArrowButton))
+    if (apology_skin::paint(window->DrawList, (flags & ImGuiComboFlags_NoArrowButton) ? Sprite::input_field : Sprite::dropdown,
+        bb.Min, bb.Max, hovered))
     {
-        ImU32 bg_col = GetColorU32((popup_open || hovered) ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
-        ImU32 text_col = GetColorU32(ImGuiCol_Text);
-        window->DrawList->AddRectFilled(ImVec2(value_x2, bb.Min.y), bb.Max, bg_col, style.FrameRounding, (w <= arrow_size) ? ImDrawFlags_RoundAll : ImDrawFlags_RoundRight);
-        if (value_x2 + arrow_size - style.FramePadding.x <= bb.Max.x)
-            RenderArrow(window->DrawList, ImVec2(value_x2 + style.FramePadding.y, bb.Min.y + style.FramePadding.y), text_col, ImGuiDir_Down, 1.0f);
+        if (!(flags & ImGuiComboFlags_NoArrowButton))
+        {
+            const ImVec2 center(value_x2 + arrow_size * .5f, bb.GetCenter().y);
+            apology_skin::paint(window->DrawList, Sprite::dropdown_arrow, center - ImVec2(10, 10), center + ImVec2(10, 10));
+        }
+        RenderNavCursor(bb, id);
     }
-    RenderFrameBorder(bb.Min, bb.Max, style.FrameRounding);
+    else
+    {
+        if (!(flags & ImGuiComboFlags_NoPreview))
+            window->DrawList->AddRectFilled(bb.Min, ImVec2(value_x2, bb.Max.y), frame_col, style.FrameRounding, (flags & ImGuiComboFlags_NoArrowButton) ? ImDrawFlags_RoundAll : ImDrawFlags_RoundLeft);
+        if (!(flags & ImGuiComboFlags_NoArrowButton))
+        {
+            ImU32 bg_col = GetColorU32((popup_open || hovered) ? ImGuiCol_ButtonHovered : ImGuiCol_Button);
+            ImU32 text_col = GetColorU32(ImGuiCol_Text);
+            window->DrawList->AddRectFilled(ImVec2(value_x2, bb.Min.y), bb.Max, bg_col, style.FrameRounding, (w <= arrow_size) ? ImDrawFlags_RoundAll : ImDrawFlags_RoundRight);
+            if (value_x2 + arrow_size - style.FramePadding.x <= bb.Max.x)
+                RenderArrow(window->DrawList, ImVec2(value_x2 + style.FramePadding.y, bb.Min.y + style.FramePadding.y), text_col, ImGuiDir_Down, 1.0f);
+        }
+        RenderFrameBorder(bb.Min, bb.Max, style.FrameRounding);
+    }
 
     // Store geometry for BeginComboPreview() - only necessary when visible.
     g.ComboPreviewData.PreviewRect = (flags & ImGuiComboFlags_NoPreview) ? ImRect() : ImRect(bb.Min.x, bb.Min.y, value_x2, bb.Max.y);
@@ -3477,7 +3507,10 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
     // Draw frame
     const ImU32 frame_col = GetColorU32(g.ActiveId == id ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
     RenderNavCursor(frame_bb, id);
-    RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, false, style.FrameRounding);
+    if (!apology_skin::paint(window->DrawList, Sprite::input_field, frame_bb.Min, frame_bb.Max, hovered))
+        RenderFrame(frame_bb.Min, frame_bb.Max, frame_col, false, style.FrameRounding);
+    else
+        RenderNavCursor(frame_bb, id);
     if (color_marker != 0 && style.ColorMarkerSize > 0.0f)
         RenderColorComponentMarker(frame_bb, GetColorU32(color_marker), style.FrameRounding);
     RenderFrameBorder(frame_bb.Min, frame_bb.Max, g.Style.FrameRounding);
@@ -3496,8 +3529,20 @@ bool ImGui::SliderScalar(const char* label, ImGuiDataType data_type, void* p_dat
         {
             const float y = frame_bb.Max.y - 4.5f;
             const float radius = ImMin(4.0f, grab_bb.GetWidth() * 0.45f);
-            window->DrawList->AddLine(ImVec2(frame_bb.Min.x + radius, y), ImVec2(frame_bb.Max.x - radius, y), GetColorU32(ImGuiCol_Border));
-            ApologyDiamond(window->DrawList, ImVec2(grab_bb.GetCenter().x, y), radius, grab_color, GetColorU32(ImGuiCol_WindowBg));
+            const ImVec2 min(frame_bb.Min.x + 7, y - 2), max(frame_bb.Max.x - 7, y + 2);
+            const ImVec2 handle(grab_bb.GetCenter().x, y);
+            if (apology_skin::paint(window->DrawList, Sprite::slider_track, min, max, false, false))
+            {
+                window->DrawList->PushClipRect(min, ImVec2(handle.x, max.y), true);
+                apology_skin::paint(window->DrawList, Sprite::slider_track, min, max);
+                window->DrawList->PopClipRect();
+                apology_skin::paint(window->DrawList, Sprite::slider_thumb, handle - ImVec2(6, 6), handle + ImVec2(6, 6));
+            }
+            else
+            {
+                window->DrawList->AddLine(ImVec2(frame_bb.Min.x + radius, y), ImVec2(frame_bb.Max.x - radius, y), GetColorU32(ImGuiCol_Border));
+                ApologyDiamond(window->DrawList, handle, radius, grab_color, GetColorU32(ImGuiCol_WindowBg));
+            }
         }
         else
             window->DrawList->AddRectFilled(grab_bb.Min, grab_bb.Max, grab_color, style.GrabRounding);
@@ -5627,8 +5672,9 @@ bool ImGui::InputTextEx(const char* label, const char* hint, char* buf, int buf_
     // Render frame
     if (!is_multiline)
     {
+        if (!apology_skin::paint(window->DrawList, Sprite::input_field, frame_bb.Min, frame_bb.Max, hovered))
+            RenderFrame(frame_bb.Min, frame_bb.Max, GetColorU32(ImGuiCol_FrameBg), true, style.FrameRounding);
         RenderNavCursor(frame_bb, id);
-        RenderFrame(frame_bb.Min, frame_bb.Max, GetColorU32(ImGuiCol_FrameBg), true, style.FrameRounding);
     }
 
     ImVec2 draw_pos = is_multiline ? draw_window->DC.CursorPos : frame_bb.Min + style.FramePadding;
@@ -11142,7 +11188,9 @@ bool    ImGui::TabItemEx(ImGuiTabBar* tab_bar, const char* label, bool* p_open, 
     {
         ImDrawList* display_draw_list = window->DrawList;
         const ImU32 tab_col = GetColorU32((held || hovered) ? ImGuiCol_TabHovered : tab_contents_visible ? (tab_bar_focused ? ImGuiCol_TabSelected : ImGuiCol_TabDimmedSelected) : (tab_bar_focused ? ImGuiCol_Tab : ImGuiCol_TabDimmed));
-        TabItemBackground(display_draw_list, bb, flags, tab_col);
+        if (!apology_skin::paint(display_draw_list, tab_contents_visible ? Sprite::tab_top_active : Sprite::tab_top_normal,
+            bb.Min, bb.Max, hovered))
+            TabItemBackground(display_draw_list, bb, flags, tab_col);
         if (tab_contents_visible && (tab_bar->Flags & ImGuiTabBarFlags_DrawSelectedOverline) && style.TabBarOverlineSize > 0.0f)
         {
             // Might be moved to TabItemBackground() ?
