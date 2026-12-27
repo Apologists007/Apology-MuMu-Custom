@@ -20,7 +20,7 @@ try {
     if ($LASTEXITCODE) { throw 'Capture worker compilation failed' }
 
     if (!$WorkerOnly) {
-        Copy-Item -LiteralPath "$root\build\xanresolutions.dll" -Destination $out
+        Copy-Item -LiteralPath "$root\build\ApologyPlugin.dll" -Destination $out
     }
 } finally {
     Pop-Location

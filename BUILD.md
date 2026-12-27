@@ -6,7 +6,7 @@
 
 ```powershell
 $env:APOLOGY_QT_ROOT = 'C:\Qt\6.8.3\msvc2022_64'
-.\build.ps1                          # build\xanresolutions.dll
+.\build.ps1                          # build\ApologyPlugin.dll
 .\capture\build-capture.ps1 -WorkerOnly  # build\capture\ApologyCapture.exe
 .\reshade-6.9.1-apology\build-apology.ps1 # reshade-6.9.1-apology\.build\ReShade64.dll
 .\build.ps1 -HardwareMonitor         # также build\hardware-monitor\

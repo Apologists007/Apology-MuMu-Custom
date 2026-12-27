@@ -144,7 +144,8 @@ public:
         if (widget->isWindow()) QTimer::singleShot(0, widget, [widget] { syncWindowsTitle(widget); });
         if (id == "AboutPage")
             QTimer::singleShot(0, widget, [this, widget] { addSettings(widget); });
-        if (id == "XantaresSettingsOverlay" || id == "KeymapOriginalPanel" || id == "XantaresOriginalMenu" ||
+        if (id == "XantaresSettingsOverlay" || id == "RestartConfirmationOverlay" ||
+            id == "RestartDialogFrame" || id == "KeymapOriginalPanel" || id == "XantaresOriginalMenu" ||
             qstrcmp(widget->metaObject()->className(), "bs::ui::MainWindow") == 0) {
             QTimer::singleShot(0, widget, [this, widget] {
                 polishSurface(widget);
@@ -167,6 +168,20 @@ private:
         return text.replace("B.I.O XANTARES", QStringLiteral("Оформление"), Qt::CaseInsensitive)
             .replace("XANTARES", "Apology", Qt::CaseInsensitive)
             .replace("BlueStacks", "Apology", Qt::CaseInsensitive);
+    }
+
+    static QString visibleLabel(const QString &text) {
+        static const QRegularExpression tag(QStringLiteral("<[^>]+>"));
+        auto tags = tag.globalMatch(text);
+        QString display;
+        qsizetype end = 0;
+        while (tags.hasNext()) {
+            const auto match = tags.next();
+            display += visibleName(text.mid(end, match.capturedStart() - end));
+            display += match.captured();
+            end = match.capturedEnd();
+        }
+        return display + visibleName(text.mid(end));
     }
 
     static void renameWindow(QWidget *widget) {
@@ -200,8 +215,10 @@ private:
         if (auto *label = qobject_cast<QLabel *>(widget)) {
             const auto old = label->text();
             if (old == "NO EQUALS") label->hide();
-            else if (!old.isEmpty() && !old.contains('<') && visibleName(old) != old)
-                label->setText(visibleName(old));
+            else if (!old.isEmpty()) {
+                const QString display = visibleLabel(old);
+                if (display != old) label->setText(display);
+            }
             if (widget->parentWidget() && widget->parentWidget()->objectName() == "OriginalSettingsHeader") {
                 if (!label->pixmap().isNull()) label->setPixmap(apologyIconPixmap(20, label->devicePixelRatioF()));
                 else if (!old.isEmpty()) {
@@ -221,8 +238,12 @@ private:
         }
         if (id == "XantaresRgbBrand" || id == "AboutAnimatedBrand")
             widget->setAccessibleName("Apology");
+        const auto accessibleName = widget->accessibleName();
+        if (visibleName(accessibleName) != accessibleName)
+            widget->setAccessibleName(visibleName(accessibleName));
         const auto tooltip = widget->toolTip();
-        if (visibleName(tooltip) != tooltip) widget->setToolTip(visibleName(tooltip));
+        const auto displayTooltip = visibleLabel(tooltip);
+        if (displayTooltip != tooltip) widget->setToolTip(displayTooltip);
         if (auto *button = qobject_cast<QToolButton *>(widget)) {
             const auto caption = button->text() + "|" + button->accessibleName() + "|" + button->toolTip();
             if (button->parentWidget() && caption.contains("Standoff 2", Qt::CaseInsensitive)) {
@@ -253,7 +274,9 @@ private:
                 frame->setAttribute(Qt::WA_StyledBackground);
                 frame->setStyleSheet(style);
             }
-        } else if (widget->objectName() == "KeymapOriginalPanel" ||
+        } else if (widget->objectName() == "RestartConfirmationOverlay" ||
+                   widget->objectName() == "RestartDialogFrame" ||
+                   widget->objectName() == "KeymapOriginalPanel" ||
                    widget->objectName() == "XantaresOriginalMenu" ||
                    qstrcmp(widget->metaObject()->className(), "bs::ui::MainWindow") == 0) {
             widget->setStyleSheet(style);

@@ -23,8 +23,7 @@ private:
 
 int main(int argc, char **argv) {
     QStandardPaths::setTestModeEnabled(true);
-    const auto dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                   + "/XantaresSettingsLab/backgrounds";
+    const auto dir = QFileInfo(profileFile()).absolutePath() + "/backgrounds";
     QDir().mkpath(dir);
     const auto settingsPath = dir + "/settings.png";
     const bool existed = QFile::exists(settingsPath);

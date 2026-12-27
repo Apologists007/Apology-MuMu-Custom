@@ -1,6 +1,6 @@
 # Архитектура Apology
 
-Apology работает поверх совместимого XANTARES x64. Bluestacks.exe загружает Qt-плагин `generic/xanresolutions.dll` при запуске с `-plugin xanresolutions`. HD-Player.exe отвечает за отрисовку Android. ReShade подключается к графическому API отдельно, Capture и датчики запускаются из плагина отдельными процессами.
+Apology работает поверх совместимого XANTARES x64. Bluestacks.exe загружает Qt-плагин `generic/ApologyPlugin.dll` при запуске с `-plugin apology`. HD-Player.exe отвечает за отрисовку Android. ReShade подключается к графическому API отдельно, Capture и датчики запускаются из плагина отдельными процессами.
 
 | Задача | Начните здесь |
 | --- | --- |
@@ -19,7 +19,7 @@ Apology работает поверх совместимого XANTARES x64. Blu
 | Vulkan swapchain и кэш вариантов | `reshade-6.9.1-apology/source/vulkan/vulkan_hooks_swapchain.cpp`, `runtime.cpp`, `runtime_manager.cpp` |
 | Дымовые проверки | `tests/`, `reshade-6.9.1-apology/tools/test-apology.ps1` и для записи есть `benchmark-capture.ps1` |
 
-Настройки Apology и фоны живут в `%LOCALAPPDATA%/XantaresSettingsLab` текущего пользователя. Настройки и пресеты ReShade находятся рядом с использующим их приложением или в пути, который задаёт установленный слой. Изменения внутренних интерфейсов XANTARES проверяйте на совместимой сборке.
+Настройки Apology и фоны живут в `%LOCALAPPDATA%/Apology` текущего пользователя. При отсутствии этой папки плагин и ReShade читают прежнюю папку профилей, если она есть. Настройки и пресеты ReShade находятся рядом с использующим их приложением или в пути, который задаёт установленный слой. Изменения внутренних интерфейсов XANTARES проверяйте на совместимой сборке.
 
 ## Apology Gothic UI
 

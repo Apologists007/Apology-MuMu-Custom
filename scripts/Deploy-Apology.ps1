@@ -41,13 +41,19 @@ if ($PSCmdlet.ParameterSetName -eq 'Restore') {
     $Component = @($manifest.Files.Component)
 }
 $paths = @{
-    Plugin  = @("$root\build\xanresolutions.dll", (Join-Path $ClientRoot 'generic\xanresolutions.dll'))
+    Plugin  = @("$root\build\ApologyPlugin.dll", (Join-Path $ClientRoot 'generic\ApologyPlugin.dll'))
     Capture = @("$root\build\capture\ApologyCapture.exe", (Join-Path $ClientRoot 'generic\ApologyCapture.exe'))
     ReShade = @("$root\reshade-6.9.1-apology\.build\ReShade64.dll", (Join-Path $ReShadeRoot 'ReShade64.dll'))
 }
 $files = foreach ($name in ($Component | Select-Object -Unique)) {
     if (!$paths.ContainsKey($name)) { throw "Unknown deployment component: $name" }
     $source, $target = $paths[$name]
+    if ($PSCmdlet.ParameterSetName -eq 'Restore' -and $name -eq 'Plugin') {
+        $legacy = [IO.Path]::GetFullPath((Join-Path $ClientRoot 'generic\xanresolutions.dll'))
+        if (($manifest.Files | Where-Object Component -eq 'Plugin' | Select-Object -First 1).Target -eq $legacy) {
+            $target = $legacy
+        }
+    }
     $target = [IO.Path]::GetFullPath($target)
     if (!(Test-Path -LiteralPath (Split-Path -Parent $target) -PathType Container)) {
         throw "Install parent directory is missing: $target"

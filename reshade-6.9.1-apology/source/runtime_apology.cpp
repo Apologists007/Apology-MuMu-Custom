@@ -34,7 +34,14 @@ static fs::path apology_profile()
 {
 #ifdef _WIN32
 	if (const wchar_t *const app_data = _wgetenv(L"LOCALAPPDATA"))
-		return fs::path(app_data) / L"XantaresSettingsLab/profiles.ini";
+	{
+		const fs::path current = fs::path(app_data) / L"Apology";
+		const fs::path legacy = fs::path(app_data) / L"XantaresSettingsLab";
+		std::error_code ec;
+		if (!fs::is_directory(current, ec) && fs::is_directory(legacy, ec))
+			return legacy / L"profiles.ini";
+		return current / L"profiles.ini";
+	}
 #endif
 	return {};
 }

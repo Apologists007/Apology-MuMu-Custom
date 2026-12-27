@@ -109,7 +109,7 @@ private:
 class AndroidDensityRow final : public QWidget {
 public:
     explicit AndroidDensityRow(QWidget *parent) : QWidget(parent), density(AndroidDensity::instance()) {
-        setObjectName("XanAndroidDensity");
+        setObjectName("ApologyAndroidDensity");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);

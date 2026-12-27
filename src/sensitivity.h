@@ -156,7 +156,7 @@ inline void addSensitivityPresets(QWidget *control) {
     auto *side = scroll->parentWidget();
     auto *sideLayout = qobject_cast<QBoxLayout *>(side->layout());
     if (!sideLayout || sideLayout->indexOf(scroll) < 0) return;
-    if (auto *old = side->findChild<QWidget *>("XanSensitivityPresets"))
+    if (auto *old = side->findChild<QWidget *>("ApologySensitivityPresets"))
         delete old;
 
     QSettings settings(profileFile(), QSettings::IniFormat);
@@ -170,7 +170,7 @@ inline void addSensitivityPresets(QWidget *control) {
     if (!(baseline.x() > 0 && baseline.y() > 0)) return;
 
     auto *panel = new QWidget(side);
-    panel->setObjectName("XanSensitivityPresets");
+    panel->setObjectName("ApologySensitivityPresets");
     QObject::connect(control, &QObject::destroyed, panel, &QObject::deleteLater);
     auto *layout = new QGridLayout(panel);
     layout->setContentsMargins(0, 3, 0, 0);

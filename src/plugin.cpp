@@ -36,7 +36,7 @@ public:
             auto *tab = static_cast<QWidget *>(target);
             QTimer::singleShot(0, tab, [this,tab] {
                 auto *content = tab->findChild<QWidget *>("settingsContent");
-                if (!content || !content->layout() || content->findChild<QWidget *>("XanCrosshairProfiles")) return;
+                if (!content || !content->layout() || content->findChild<QWidget *>("ApologyCrosshairProfiles")) return;
                 auto *exportButton = content->findChild<QAbstractButton *>("CrosshairExportButton");
                 auto *importButton = content->findChild<QAbstractButton *>("CrosshairImportButton");
                 auto *applyButton = content->findChild<QAbstractButton *>("CrosshairApplyButton");
@@ -59,7 +59,7 @@ public:
         auto *page = static_cast<QWidget *>(target)->parentWidget();
         if (page && page->objectName() == "settingsContent") {
             QTimer::singleShot(0, page, [page]() {
-                if (page->findChild<QWidget *>("XanResolutionPanel"))
+                if (page->findChild<QWidget *>("ApologyResolutionPanel"))
                     return;
                 auto *width = page->findChild<QLineEdit *>("OriginalResolutionWidth");
                 auto *height = page->findChild<QLineEdit *>("OriginalResolutionHeight");
@@ -83,7 +83,7 @@ class ResolutionPlugin final : public QGenericPlugin {
     Q_PLUGIN_METADATA(IID QGenericPluginFactoryInterface_iid FILE "plugin.json")
 public:
     QObject *create(const QString &name, const QString &) override {
-        if (name.compare("xanresolutions", Qt::CaseInsensitive) != 0)
+        if (name.compare("apology", Qt::CaseInsensitive) != 0)
             return nullptr;
         auto *events = new ResolutionEvents;
         QCoreApplication::instance()->installEventFilter(events);

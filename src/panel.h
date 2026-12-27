@@ -12,7 +12,7 @@ class ResolutionPanel final : public QWidget {
 public:
     ResolutionPanel(QWidget *page, QLineEdit *w, QLineEdit *h, QWidget *dpi)
         : QWidget(page), widthField(w), heightField(h), anchor(dpi) {
-        setObjectName("XanResolutionPanel");
+        setObjectName("ApologyResolutionPanel");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(9);

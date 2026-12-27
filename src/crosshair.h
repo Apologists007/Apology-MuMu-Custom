@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QColorDialog>
 #include "crosshair_layer.h"
+#include "profile_path.h"
 #include "gothic_style.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -25,11 +26,6 @@
 #include <memory>
 #include <functional>
 #include <windows.h>
-
-inline QString profileFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + "/XantaresSettingsLab/profiles.ini";
-}
 
 class ClipboardSnapshot {
 public:
