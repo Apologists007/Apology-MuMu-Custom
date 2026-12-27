@@ -38,6 +38,7 @@ int main(int argc, char **argv) {
     qputenv("ProgramFiles", fixture.path().toUtf8());
     auto *skin = new gothic::Style(QStyleFactory::create(app.style()->name()));
     app.setStyle(skin);
+    if (gothic::atlas().size() != QSize(blood_gothic::atlasWidth, blood_gothic::atlasHeight)) return 16;
     const auto apply = [&](int theme, bool glow) {
         const auto colors = apologyPalette(theme, QColor("#84ddd2"), QColor("#396864"));
         skin->setTheme(colors, glow);
@@ -58,7 +59,7 @@ int main(int argc, char **argv) {
     auto *title = new QLabel(QStringLiteral("Готическое оформление"), &dialog);
     title->setProperty("apologyHeading", true);
     form->addWidget(title);
-    auto *check = new QCheckBox(QStringLiteral("Ромбовидный флажок"), &dialog);
+    auto *check = new QCheckBox(QStringLiteral("Флажок"), &dialog);
     auto *toggle = new QCheckBox(QStringLiteral("Декоративные эффекты"), &dialog);
     toggle->setProperty("apologySwitch", true);
     auto *slider = new QSlider(Qt::Horizontal, &dialog);
@@ -75,6 +76,16 @@ int main(int argc, char **argv) {
     dialog.resize(360, 210);
     dialog.show();
     app.processEvents();
+    const auto testPalette = apologyPalette(1, {}, {});
+    skin->setTheme(testPalette, true, true);
+    QEnterEvent enter(QPointF(4,4), QPointF(4,4), button->mapToGlobal(QPointF(4,4)));
+    QApplication::sendEvent(button, &enter);
+    const auto *hover = button->findChild<QVariantAnimation *>("BloodGothicHover");
+    if (!hover || hover->state() != QAbstractAnimation::Running) return 17;
+    skin->setTheme(testPalette, true, false);
+    QApplication::sendEvent(button, &enter);
+    if (hover->state() != QAbstractAnimation::Stopped) return 18;
+    apply(0, true);
     check->setFocus();
     press(check, Qt::Key_Space);
     press(check, Qt::Key_Tab);
@@ -160,6 +171,6 @@ int main(int argc, char **argv) {
     phrases->click();
     phrases->click();
     if (phrasesOpened != 1 || crosshairOpened != 4) return 14;
-    std::puts("Gothic UI: themes, keyboard, pointer, lazy F6 pages and compact scrolling OK.");
+    std::puts("Gothic UI: atlas, themes, motion toggle, keyboard, pointer, lazy F6 pages and compact scrolling OK.");
     return 0;
 }

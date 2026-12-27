@@ -1,3 +1,6 @@
+[CmdletBinding()]
+param([ValidateSet('opengl','vulkan')][string[]]$Backend = @('opengl','vulkan'))
+
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $source
@@ -7,7 +10,7 @@ $testRoot=Join-Path "$source\.build" ("smoke-"+[guid]::NewGuid().ToString('N').S
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 & cl.exe /nologo /std:c++17 /DIMGUI_DISABLE_OBSOLETE_FUNCTIONS /DIMGUI_DISABLE_FILE_FUNCTIONS /DIMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS /EHsc /MT /utf-8 /Iinclude /Ideps/imgui /Ideps/glad/target/include "/Fo:$testRoot\smoke.obj" "/Fe:$testRoot\smoke.exe" tools/apology-smoke.cpp user32.lib gdi32.lib opengl32.lib advapi32.lib
 if($LASTEXITCODE){throw 'Smoke compilation failed'}
-foreach($api in 'opengl','vulkan'){
+foreach($api in $Backend){
  $stage=Join-Path $testRoot $api
  New-Item -ItemType Directory -Path $stage | Out-Null
  Copy-Item -LiteralPath .build/ReShade64.dll -Destination $stage
@@ -59,7 +62,7 @@ technique ApologySmoke
      New-ItemProperty -LiteralPath $registration -Name $manifest -Value 0 -PropertyType DWord | Out-Null
      $registered=$true
    }
-   $test=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}"' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
+ $test=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}"' -f "$stage\ReShade64.dll",$api) -WindowStyle Hidden -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
    if(!$test.WaitForExit(22000)){
      Stop-Process -Id $test.Id
      throw "$api smoke timed out. See $stage"
@@ -74,7 +77,7 @@ technique ApologySmoke
    if (!(Select-String -LiteralPath "$stage\ReShade.ini" -Pattern '^KeyOverlay=121,0,0,0$' -Quiet)) {
      throw "$api did not persist F10. See $stage"
    }
-   $restarted=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
+   $restarted=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -WindowStyle Hidden -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
    if(!$restarted.WaitForExit(22000)){
      Stop-Process -Id $restarted.Id
      throw "$api restart smoke timed out. See $stage"

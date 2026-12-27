@@ -165,11 +165,13 @@ public:
         editRow->setContentsMargins(0, 0, 0, 0);
         auto *back = new QPushButton(QStringLiteral("К галерее"), editorPane);
         back->setObjectName("BackToCrosshairGallery");
+        back->setIcon(gothic::artIcon(gothic::Sprite::icon_back));
         back->setAutoDefault(false);
         editRow->addWidget(back);
         editRow->addStretch();
         auto *save = new QPushButton(QStringLiteral("Сохранить прицел"), editorPane);
         save->setObjectName("SaveCrosshairProfile");
+        save->setIcon(gothic::artIcon(gothic::Sprite::icon_save));
         save->setProperty("accent", true);
         save->setAutoDefault(false);
         editRow->addWidget(save);
@@ -340,6 +342,12 @@ private:
             auto *remove = new QToolButton(tile);
             remove->setObjectName("DeleteCrosshairProfile");
             remove->setText(QStringLiteral("×"));
+            const auto deleteIcon = gothic::artIcon(gothic::Sprite::icon_delete);
+            if (!deleteIcon.isNull()) {
+                remove->setIcon(deleteIcon);
+                remove->setIconSize(QSize(14,14));
+                remove->setText({});
+            }
             remove->setAccessibleName(QStringLiteral("Удалить %1").arg(name));
             remove->setToolTip(remove->accessibleName());
             remove->setStyleSheet(QStringLiteral(

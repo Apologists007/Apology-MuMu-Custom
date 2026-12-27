@@ -97,6 +97,7 @@ set(RESHADE_SOURCE_ADDON
   examples/15-effect_runtime_sync/runtime_sync_addon.cpp
 )
 # Source files containing Windows-specific code
+set_property(SOURCE res/resource.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../artwork/blood-gothic/atlas.png")
 set(RESHADE_SOURCE_WINDOWS
   res/exports.def
   res/resource.rc

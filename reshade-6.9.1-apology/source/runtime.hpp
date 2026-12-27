@@ -463,6 +463,12 @@ namespace reshade
 		void draw_gui_addons();
 #endif
 		void draw_apology();
+		api::resource_view load_apology_skin();
+		void release_apology_skin();
+		api::resource _apology_skin_texture = {};
+		api::resource_view _apology_skin_view = {};
+		bool _apology_skin_attempted = false;
+		double _apology_skin_opened = 0.;
 		void draw_apology_shaders();
 		void draw_apology_presets();
 		std::string missing_apology_effects(const std::filesystem::path &path) const;

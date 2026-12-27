@@ -4811,6 +4811,7 @@ void reshade::runtime::render_imgui_draw_data(api::command_list *cmd_list, ImDra
 }
 void reshade::runtime::destroy_imgui_resources()
 {
+	release_apology_skin();
 	release_apology_thumbnails();
 	ImFontAtlas *const atlas = _imgui_context->IO.Fonts;
 	atlas->Clear();

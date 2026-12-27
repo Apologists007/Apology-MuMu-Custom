@@ -1,14 +1,20 @@
 #pragma once
 
+#include "blood_gothic_art.h"
+#include <QAbstractButton>
 #include <QColor>
+#include <QEvent>
 #include <QFont>
 #include <QFrame>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProxyStyle>
+#include <QSet>
 #include <QSlider>
 #include <QStyleOption>
+#include <QVariantAnimation>
 #include <QWidget>
+#include <cmath>
 
 struct ApologyPalette {
     QColor accent;
@@ -101,6 +107,7 @@ inline QPolygonF diamond(QPointF center, qreal x, qreal y) {
 
 inline void frame(QPainter &p, const QRectF &r, const ApologyPalette &colors, qreal size = 15) {
     if (r.width() < 2 || r.height() < 2) return;
+    if (drawWindowArt(p, r, colors.accent, qBound(26., size * 2., 55.))) return;
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(edge(colors), 1));
@@ -128,6 +135,11 @@ inline void rule(QPainter &p, QPointF left, QPointF right, const ApologyPalette 
     if (right.x() - left.x() < 14) return;
     p.save();
     const QPointF middle = (left + right) / 2;
+    const qreal width = qMin(192., right.x() - left.x());
+    if (drawArt(p, Sprite::decorative_separator, QRectF(middle.x() - width / 2, middle.y() - 5, width, 10), colors.accent)) {
+        p.restore();
+        return;
+    }
     p.setPen(QPen(edge(colors), 1));
     p.drawLine(left, middle - QPointF(6, 0));
     p.drawLine(middle + QPointF(6, 0), right);
@@ -137,8 +149,11 @@ inline void rule(QPainter &p, QPointF left, QPointF right, const ApologyPalette 
     p.restore();
 }
 
+enum class PlateFace { Button, Tab, Sidebar };
+
 inline void plate(QPainter &p, QRectF rect, const ApologyPalette &colors,
-                  bool selected, bool hover, bool focus, bool enabled = true, bool glow = true) {
+                  bool selected, bool hover, bool focus, bool enabled = true, bool glow = true,
+                  PlateFace face = PlateFace::Button, qreal sweep = 0) {
     const QRectF r = rect.adjusted(1.5, 1.5, -1.5, -1.5);
     if (r.isEmpty()) return;
     p.save();
@@ -152,6 +167,35 @@ inline void plate(QPainter &p, QRectF rect, const ApologyPalette &colors,
         p.setBrush(Qt::NoBrush);
         p.drawPath(path);
     }
+    Sprite art = selected ? Sprite::button_long_active : Sprite::button_long_normal;
+    if (face == PlateFace::Tab) art = selected ? Sprite::tab_top_active : Sprite::tab_top_normal;
+    else if (face == PlateFace::Sidebar) art = selected ? Sprite::sidebar_item_active : Sprite::sidebar_item_normal;
+    else if (r.width() <= r.height() * 1.25) art = Sprite::button_square;
+    const qreal oldOpacity = p.opacity();
+    p.setOpacity(oldOpacity * (enabled ? 1 : .53));
+    if (drawArt(p, art, r, colors.accent)) {
+        p.setOpacity(oldOpacity);
+        if (enabled && (focus || (hover && glow))) {
+            QColor highlight = light;
+            highlight.setAlpha(focus ? 110 : 68);
+            p.setPen(QPen(highlight, 1));
+            p.drawLine(r.topLeft() + QPointF(10, 2), r.topRight() + QPointF(-10, 2));
+        }
+        if (enabled && sweep > 0 && sweep < 1) {
+            p.setClipPath(path);
+            const qreal x = r.left() + r.width() * sweep;
+            QColor shine = light;
+            shine.setAlpha(qRound(42 * std::sin(3.14159265 * sweep)));
+            QLinearGradient shimmer(x - 22, 0, x + 22, 0);
+            shimmer.setColorAt(0, Qt::transparent);
+            shimmer.setColorAt(.5, shine);
+            shimmer.setColorAt(1, Qt::transparent);
+            p.fillRect(r, shimmer);
+        }
+        p.restore();
+        return;
+    }
+    p.setOpacity(oldOpacity);
     QLinearGradient fill(r.topLeft(), r.bottomLeft());
     fill.setColorAt(0, enabled ? surface(colors, selected ? .53 : hover ? .43 : .29) : surface(colors, .15));
     fill.setColorAt(1, surface(colors, selected ? .28 : .12));
@@ -170,9 +214,23 @@ class Style final : public QProxyStyle {
 public:
     explicit Style(QStyle *base) : QProxyStyle(base) {}
 
-    void setTheme(const ApologyPalette &palette, bool highlight) {
+    void setTheme(const ApologyPalette &palette, bool highlight, bool motion = false) {
         colors = palette;
         glow = highlight;
+        animated = motion;
+        if (!animated || !glow)
+            for (auto *effect : hoverEffects) effect->stop();
+    }
+
+    void polish(QWidget *widget) override {
+        QProxyStyle::polish(widget);
+        if (qobject_cast<QAbstractButton *>(widget)) widget->installEventFilter(this);
+    }
+
+    void unpolish(QWidget *widget) override {
+        widget->removeEventFilter(this);
+        if (auto *animation = hoverAnimation(widget)) animation->stop();
+        QProxyStyle::unpolish(widget);
     }
 
     QSize sizeFromContents(ContentsType element, const QStyleOption *option, const QSize &size,
@@ -192,6 +250,23 @@ public:
         return QProxyStyle::pixelMetric(metric, option, widget);
     }
 
+    QIcon standardIcon(StandardPixmap id, const QStyleOption *option = nullptr,
+                       const QWidget *widget = nullptr) const override {
+        Sprite art;
+        switch (id) {
+        case SP_DialogCloseButton:
+        case SP_DialogCancelButton:
+        case SP_TitleBarCloseButton: art = Sprite::icon_close; break;
+        case SP_DialogSaveButton: art = Sprite::icon_save; break;
+        case SP_DialogOpenButton: art = Sprite::icon_folder; break;
+        case SP_DialogDiscardButton:
+        case SP_TrashIcon: art = Sprite::icon_delete; break;
+        default: return QProxyStyle::standardIcon(id, option, widget);
+        }
+        const QIcon image = artIcon(art, colors.accent);
+        return image.isNull() ? QProxyStyle::standardIcon(id, option, widget) : image;
+    }
+
     void drawControl(ControlElement element, const QStyleOption *option, QPainter *p,
                      const QWidget *widget = nullptr) const override {
         const auto state = option->state;
@@ -203,7 +278,8 @@ public:
                 const bool selected = (state & (State_On | State_Sunken)) ||
                     (widget && widget->property("accent").toBool());
                 const bool defaultButton = button->features & QStyleOptionButton::DefaultButton;
-                plate(*p, button->rect, colors, selected, hover, focus || defaultButton, enabled, glow);
+                plate(*p, button->rect, colors, selected, hover, focus || defaultButton, enabled, glow,
+                      PlateFace::Button, hoverPhase(widget));
                 if (element == CE_PushButtonBevel) return;
                 auto label = *button;
                 label.rect = subElementRect(SE_PushButtonContents, button, widget);
@@ -213,7 +289,7 @@ public:
             }
         }
         if (element == CE_TabBarTabShape) {
-            plate(*p, option->rect, colors, state & State_Selected, hover, focus, enabled, glow);
+            plate(*p, option->rect, colors, state & State_Selected, hover, focus, enabled, glow, PlateFace::Tab);
             return;
         }
         if (element == CE_TabBarTabLabel && enabled && (state & State_Selected)) {
@@ -234,7 +310,8 @@ public:
         const bool hover = enabled && (state & State_MouseOver);
         const bool focus = enabled && (state & State_HasFocus);
         if (element == PE_PanelButtonTool) {
-            plate(*p, option->rect, colors, state & (State_On | State_Sunken), hover, focus, enabled, glow);
+            plate(*p, option->rect, colors, state & (State_On | State_Sunken), hover, focus, enabled, glow,
+                  PlateFace::Button, hoverPhase(widget));
             return;
         }
         if (element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton ||
@@ -247,6 +324,23 @@ public:
             const QColor light = enabled ? ink(colors.accent) : colors.metal;
             p->save();
             p->setRenderHint(QPainter::Antialiasing);
+            const auto sprite = toggle ? (on ? Sprite::toggle_on : Sprite::toggle_off) :
+                                         (on && !mixed ? Sprite::checkbox_checked : Sprite::checkbox_unchecked);
+            const qreal opacity = p->opacity();
+            p->setOpacity(opacity * (enabled ? 1 : .55));
+            if (toggle && option->direction == Qt::RightToLeft) {
+                p->translate(2 * center.x(), 0);
+                p->scale(-1, 1);
+            }
+            if (drawArt(*p, sprite, box, colors.accent)) {
+                if (mixed) {
+                    p->setPen(QPen(light, 1));
+                    p->drawLine(center - QPointF(3,0), center + QPointF(3,0));
+                }
+                p->restore();
+                return;
+            }
+            p->setOpacity(opacity);
             p->setPen(QPen(on || hover || focus ? light : edge(colors), 1));
             p->setBrush(surface(colors, on ? .42 : .06));
             if (toggle) {
@@ -282,6 +376,10 @@ public:
             const bool up = element == PE_IndicatorArrowUp || element == PE_IndicatorSpinUp;
             const bool left = element == PE_IndicatorArrowLeft;
             const bool right = element == PE_IndicatorArrowRight;
+            const auto art = up ? Sprite::icon_arrow_up : left ? Sprite::icon_arrow_left :
+                right ? Sprite::icon_arrow_right : Sprite::icon_arrow_down;
+            const auto center = QRectF(option->rect).center();
+            if (drawArt(*p, art, QRectF(center - QPointF(7, 7), QSizeF(14, 14)), colors.accent)) return;
             p->save();
             p->setRenderHint(QPainter::Antialiasing);
             p->translate(QRectF(option->rect).center());
@@ -312,6 +410,19 @@ public:
         p->setRenderHint(QPainter::Antialiasing);
         p->setPen(QPen(edge(colors), 1));
         p->setBrush(surface(colors));
+        if (last > first && drawArt(*p, Sprite::slider_track, QRectF(first, y - 3, last - first, 6), colors.accent, false)) {
+            p->save();
+            const qreal fillStart = slider->upsideDown ? handle.center().x() : first;
+            const qreal fillEnd = slider->upsideDown ? last : handle.center().x();
+            p->setClipRect(QRectF(fillStart, y - 4, qMax(0.,fillEnd - fillStart), 8), Qt::IntersectClip);
+            drawArt(*p, Sprite::slider_track, QRectF(first, y - 3, last - first, 6), colors.accent);
+            p->restore();
+            drawArt(*p, Sprite::slider_endcap, QRectF(first - 4, y - 4, 8, 8));
+            drawArt(*p, Sprite::slider_endcap, QRectF(last - 4, y - 4, 8, 8));
+            drawArt(*p, Sprite::slider_thumb, QRectF(handle.center().x() - 8, y - 8, 16, 16), colors.accent);
+            p->restore();
+            return;
+        }
         if (last > first) {
             p->drawRect(QRectF(first, y - 1.5, last - first, 3));
             p->drawPolygon(diamond(QPointF(first, y), 2, 3.5));
@@ -326,8 +437,43 @@ public:
     }
 
 private:
+    static QVariantAnimation *hoverAnimation(const QWidget *widget) {
+        return widget ? widget->findChild<QVariantAnimation *>(QStringLiteral("BloodGothicHover"), Qt::FindDirectChildrenOnly) : nullptr;
+    }
+
+    qreal hoverPhase(const QWidget *widget) const {
+        const auto *animation = animated && glow ? hoverAnimation(widget) : nullptr;
+        return animation && animation->state() == QAbstractAnimation::Running ? animation->currentValue().toReal() : 0;
+    }
+
+    bool eventFilter(QObject *object, QEvent *event) override {
+        auto *widget = qobject_cast<QAbstractButton *>(object);
+        if (!widget) return QProxyStyle::eventFilter(object, event);
+        if (event->type() == QEvent::Enter && animated && glow && widget->isVisible() && widget->isEnabled()) {
+            auto *animation = hoverAnimation(widget);
+            if (!animation) {
+                animation = new QVariantAnimation(widget);
+                animation->setObjectName("BloodGothicHover");
+                animation->setDuration(145);
+                animation->setStartValue(0.);
+                animation->setEndValue(1.);
+                hoverEffects.insert(animation);
+                connect(animation, &QObject::destroyed, this, [this, animation] { hoverEffects.remove(animation); });
+                connect(animation, &QVariantAnimation::valueChanged, widget, [widget] {
+                    if (widget->isVisible()) widget->update();
+                });
+            }
+            animation->start();
+        } else if (event->type() == QEvent::Hide || event->type() == QEvent::Leave || event->type() == QEvent::StyleChange) {
+            if (auto *animation = hoverAnimation(widget)) animation->stop();
+        }
+        return QProxyStyle::eventFilter(object, event);
+    }
+
     ApologyPalette colors = apologyPalette(0, {}, {});
     bool glow = true;
+    bool animated = false;
+    QSet<QVariantAnimation *> hoverEffects;
 };
 
 inline QString sheet(const ApologyPalette &c) {
@@ -339,6 +485,10 @@ inline QString sheet(const ApologyPalette &c) {
             background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %3,stop:1 %4);
         }
         QDialog { border:1px solid %2; }
+        QDialog, QWidget#CrosshairGalleryTile, QWidget#QuickInputResponse {
+            border-image:url(:/apology/blood-panel.png) 24 24 24 24 stretch stretch;
+            border-width:4px;
+        }
         QWidget#OriginalSettingsHeader { background:%4; border-bottom:1px solid %2; }
         QWidget#OriginalSettingsHeader QLabel, QLabel[apologyHeading=true] {
             color:%1; font-family:"Georgia";
@@ -354,12 +504,23 @@ inline QString sheet(const ApologyPalette &c) {
         }
         QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QTextEdit:focus, QPlainTextEdit:focus,
         QComboBox:hover { border-color:%1; }
+        QLineEdit, QComboBox, QAbstractSpinBox, QKeySequenceEdit {
+            border-width:4px 9px; padding:0 1px;
+            border-image:url(:/apology/blood-input.png) 8 18 8 18 stretch stretch;
+        }
         QAbstractSpinBox QLineEdit, QComboBox QLineEdit, QKeySequenceEdit QLineEdit {
-            border:0; padding:0;
+            border:0; border-image:none; padding:0; background:transparent;
         }
         QKeySequenceEdit { background:%4; border:1px solid %2; padding:3px 8px; }
         QKeySequenceEdit:focus { border-color:%1; }
-        QComboBox { padding-right:24px; }
+        QComboBox { border-image:url(:/apology/blood-dropdown.png) 8 54 8 18 stretch stretch; padding-right:22px; }
+        QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {
+            border-image:none; border-width:1px; border-color:%1; padding:3px 9px;
+        }
+        QComboBox:focus { padding-right:30px; }
+        QAbstractSpinBox QLineEdit:focus, QComboBox QLineEdit:focus, QKeySequenceEdit QLineEdit:focus {
+            border:0; padding:0;
+        }
         QCheckBox { spacing:8px; }
         QMenu, QComboBox QAbstractItemView, QToolTip {
             color:#eee9f2; background:%3; border:1px solid %2;
@@ -377,6 +538,10 @@ inline QString sheet(const ApologyPalette &c) {
         QScrollBar::handle { background:%6; }
         QScrollBar::handle:hover { background:%1; }
         QScrollBar::handle:vertical { min-height:24px; }
+        QScrollBar::handle:vertical {
+            border-width:6px 0;
+            border-image:url(:/apology/blood-scrollbar.png) 16 0 16 0 stretch stretch;
+        }
         QScrollBar::handle:horizontal { min-width:24px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }

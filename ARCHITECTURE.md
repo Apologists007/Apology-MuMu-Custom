@@ -9,7 +9,7 @@ Apology работает поверх совместимого XANTARES x64. Blu
 | Apology Sounds (F6), звуковые наборы, XAudio2 и физические события | `src/sounds.h`, `src/sounds_audio.h`, `src/sounds_core.h`, `src/sounds_packs.h`, `soundpacks/`, [формат и проверки](SOUNDS.md) |
 | Чувствительность, DPI и отклик ввода | `src/sensitivity.h`, `src/input_response.h`, `src/input_response_native.h`, `src/density.h` |
 | Прицел, цвета и наложение | `src/crosshair.h`, `src/crosshair_runtime.h`, `src/crosshair_layer.h` |
-| Фоны, темы и оформление Qt | `src/appearance.h`, `src/gothic_style.h`, `src/wallpaper.h`, `src/dragon.h`, `backgrounds/`, `src/apology.qrc` |
+| Фоны, темы и оформление Qt и ReShade | `src/appearance.h`, `src/gothic_style.h`, `src/blood_gothic_art.h`, `artwork/blood-gothic/`, `src/wallpaper.h`, `src/apology.qrc` |
 | Спаммер и наборы Toolza | `src/quickphrases.h` и опциональные пользовательские данные из Desktop/so2_spammer/dist |
 | Метрики, датчики, CPU Optimization | `src/performance.h`, `src/performance_metrics.h`, `src/performance_cpu_sensors.h`, `src/cpu_optimization*.h`, `src/hardware-monitor/Program.cs` |
 | Запуск и остановка записи | `src/capture.h` → `capture/worker.c`, сигнал остановки через именованное событие |
@@ -23,8 +23,12 @@ Apology работает поверх совместимого XANTARES x64. Blu
 
 ## Apology Gothic UI
 
-`ApologyAppearance` применяет палитру, `gothic::Style` и общий QSS к Qt-интерфейсу. QProxyStyle рисует скошенные кнопки и вкладки, ромбовидные индикаторы и горизонтальные ползунки поверх стандартной геометрии Qt. Для переключателя используется обычный QCheckBox со свойством `apologySwitch`. Свойство `apologyHeading` задаёт Georgia для заголовков секций. Основной текст использует Segoe UI. Клавиатурный фокус, мнемоники и навигацию обслуживают стандартные виджеты Qt.
+`ApologyAppearance` применяет палитру, `gothic::Style` и общий QSS к Qt-интерфейсу. QProxyStyle рисует кнопки, вкладки, индикаторы и горизонтальные ползунки поверх стандартной геометрии Qt. Для переключателя используется обычный QCheckBox со свойством `apologySwitch`. Свойство `apologyHeading` задаёт Georgia для заголовков секций. Основной текст использует Segoe UI. Клавиатурный фокус, мнемоники и навигацию обслуживают стандартные виджеты Qt.
 
-Рамки и разделители из `gothic_style.h` используются также в отрисовке главного экрана, настроек и F6. Цвета металла и акцент берутся из Obsidian, Dragon Blood, Royal Gold, Amethyst или Custom. RGB использует текущую фазу в существующих областях переливания. Нулевая интенсивность свечения убирает ореол при наведении, сохраняя контрастную рамку для обратной связи. Фоны используют существующий кэш по размеру, масштабу и DPI. Масштабированный герб хранится в ограниченном `QPixmapCache`. Отрисовка геометрии зависит от событий Qt, а таймеры переливания останавливаются при скрытии соответствующих поверхностей.
+Набор Blood Gothic собран из 53 предоставленных изображений и масок RGB. Qt и ReShade используют один встроенный атлас и общую геометрию растяжения с сохранением краёв. Атлас и отдельные QSS-растры можно заново собрать командой `python scripts/pack-blood-gothic.py <архив.zip>` с Pillow 12.1+. Для штатной сборки готовы файлы в `artwork/blood-gothic/`.
+
+Маски окрашиваются палитрой Obsidian, Dragon Blood, Royal Gold, Amethyst или Custom. RGB использует текущую фазу в существующих областях переливания. Qt кэширует маски и масштабированный герб в `QPixmapCache`, а фоны в кэше по размеру, масштабу и DPI. ReShade загружает один атлас оформления при первом открытии собственного окна и освобождает его вместе с ресурсами GUI.
+
+Переключатель «Декоративная анимация» в оформлении управляет короткими переходами при наведении и появлении рамок. Qt завершает переход при скрытии виджета, ReShade вычисляет прогресс во время отрисовки видимого меню из времени ImGui. RGB включается отдельно.
 
 Выполняйте визуальную приёмку совместимого клиента по [инструкции для локального Codex](GOTHIC-UI-REVIEW.md).
