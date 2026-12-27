@@ -75,8 +75,13 @@ struct ApologyHotkey {
             (mods.testFlag(Qt::AltModifier)?MOD_ALT:0) | (mods.testFlag(Qt::MetaModifier)?MOD_WIN:0);
     }
 
-    static ApologyHotkey keyboard(const QKeySequence &sequence) {
-        return sequence.count()==1 ? parse(sequence.toString(QKeySequence::PortableText)) : ApologyHotkey{};
+    static ApologyHotkey keyboard(const QKeySequence &sequence,bool keypadDigits=false) {
+        if (sequence.count()!=1) return {};
+        const auto key=sequence[0];
+        if (keypadDigits && key.keyboardModifiers().testFlag(Qt::KeypadModifier) &&
+            key.key()>=Qt::Key_0 && key.key()<=Qt::Key_9)
+            return {UINT(VK_NUMPAD0+key.key()-Qt::Key_0),modifiers(key.keyboardModifiers())};
+        return parse(sequence.toString(QKeySequence::PortableText));
     }
 
     static ApologyHotkey parse(const QString &text) {
@@ -223,7 +228,7 @@ public:
 
     QWidget *createPane(QWidget *parent,std::function<QKeySequence()> menuBind,
                         std::function<void(bool)> captureChanged,std::function<QKeySequence()> overlayBind={},
-                        std::function<QKeySequence()> captureBind={}) {
+                        std::function<QKeySequence()> captureBind={},std::function<QKeySequence()> benchmarkBind={}) {
         auto *pane=new QWidget(parent);
         pane->setObjectName("QuickPhrases");
         auto *layout=new QVBoxLayout(pane);
@@ -337,10 +342,11 @@ public:
                                         : QStringLiteral("Фразы выключены."));
             }
         });
-        connect(save,&QPushButton::clicked,pane,[this,proposed,status,menuBind=std::move(menuBind),overlayBind=std::move(overlayBind),captureBind=std::move(captureBind)] {
+        connect(save,&QPushButton::clicked,pane,[this,proposed,status,menuBind=std::move(menuBind),overlayBind=std::move(overlayBind),captureBind=std::move(captureBind),benchmarkBind=std::move(benchmarkBind)] {
             status->setText(saveOptions(*proposed,ApologyHotkey::keyboard(menuBind()),
-                overlayBind ? ApologyHotkey::keyboard(overlayBind()) : ApologyHotkey{},
-                captureBind ? ApologyHotkey::keyboard(captureBind()) : ApologyHotkey{}));
+                overlayBind ? ApologyHotkey::keyboard(overlayBind(),true) : ApologyHotkey{},
+                captureBind ? ApologyHotkey::keyboard(captureBind()) : ApologyHotkey{},
+                benchmarkBind ? ApologyHotkey::keyboard(benchmarkBind(),true) : ApologyHotkey{}));
         });
         return pane;
     }
@@ -372,7 +378,10 @@ public:
     }
 
     bool uses(const QKeySequence &sequence) const {
-        const auto candidate=ApologyHotkey::keyboard(sequence);
+        return uses(ApologyHotkey::keyboard(sequence));
+    }
+
+    bool uses(const ApologyHotkey &candidate) const {
         if (!candidate.key) return false;
         if (candidate==ApologyHotkey::parse(options.stop)) return true;
         if (!options.typeText && candidate==ApologyHotkey{'V',MOD_CONTROL}) return true;
@@ -522,7 +531,7 @@ private:
         return true;
     }
 
-    QString saveOptions(const Options &proposed,ApologyHotkey menuBind,ApologyHotkey overlayBind,ApologyHotkey captureBind={}) {
+    QString saveOptions(const Options &proposed,ApologyHotkey menuBind,ApologyHotkey overlayBind,ApologyHotkey captureBind={},ApologyHotkey benchmarkBind={}) {
         if (proposed.repeatMin>proposed.repeatMax)
             return QStringLiteral("Начало интервала повтора больше конца.");
         QSet<UINT> chatKeys;
@@ -530,14 +539,14 @@ private:
         for (const auto &profile : proposed.profiles)
             if (!profile.extraKey.isEmpty()) chatKeys.insert(ApologyHotkey::virtualKey(profile.extraKey));
         if (chatKeys.contains(0)) return QStringLiteral("Не распознана клавиша в последовательности чата.");
-        for (const auto reserved : {menuBind,overlayBind,captureBind})
+        for (const auto reserved : {menuBind,overlayBind,captureBind,benchmarkBind})
             if ((!proposed.typeText && reserved==ApologyHotkey{'V',MOD_CONTROL}) ||
                 (reserved.mods==0 && chatKeys.contains(reserved.key)))
                 return QStringLiteral("Клавиша быстрого меню, записи или оверлея занята в последовательности чата.");
 
         QStringList bindings{proposed.stop};
         for (const auto &profile : proposed.profiles) bindings << profile.once << profile.repeat << profile.reset;
-        QList<ApologyHotkey> seen{menuBind,overlayBind,captureBind};
+        QList<ApologyHotkey> seen{menuBind,overlayBind,captureBind,benchmarkBind};
         for (const auto &text : bindings) {
             if (text.isEmpty()) continue;
             const auto keys=ApologyHotkey::parse(text);

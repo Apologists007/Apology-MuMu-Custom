@@ -11,3 +11,5 @@
 Apology Sounds: `sounds-core-smoke` (переносимые состояния, RIFF, ограниченная очередь) и `sounds-smoke` (Qt, ресурсы из qrc, импорт, профиль и UI при отключённых звуках). Соберите плагин перед вторым тестом. [Ручная приёмка](../SOUNDS.md).
 
 `gothic-ui-smoke` проверяет состояния тем и элементов, фокус и нажатия, вкладки F6 и доступность прокрутки при размерах 1280×1024, 1920×1080, 520×340 и 420×300. Android DPI использует пустую фикстуру вместо пути к ADB. Для экспорта PNG из отдельного Qt-процесса задайте `APOLOGY_GOTHIC_PREVIEW` с путём к существующему каталогу. `wallpaper-smoke` принимает `APOLOGY_REAL_BACKGROUND_ROOT` с путём к `backgrounds` и проверяет соответствующие 4K-изображения обеих пропорций. [Приёмка в клиенте](../GOTHIC-UI-REVIEW.md).
+
+Performance: `performance-benchmark-core-smoke` (portable C++17), `performance-benchmark-smoke` (Qt CSV-фикстура, история), `performance-overlay-smoke` (Qt и действительные метрики). Детали и переменные обязательности аппаратных датчиков в [PERFORMANCE.md](../PERFORMANCE.md).

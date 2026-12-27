@@ -5,55 +5,133 @@
 #include <QGridLayout>
 #include <QMutex>
 #include <QWaitCondition>
+#include <atomic>
+#include <chrono>
 #include "performance_metrics.h"
 #include "performance_cpu_sensors.h"
+#include "performance_benchmark.h"
+#include "performance_history_ui.h"
+#include <QToolTip>
+#include <QInputDialog>
+#include <QRegularExpression>
+#include <QSlider>
 
 namespace performance {
 
+inline QKeySequence bindSequence(QString text) {
+    text.replace("Win+","Meta+");
+    text.replace(QRegularExpression(QStringLiteral("(^|\\+)Num([0-9])$")),QStringLiteral("\\1Num+\\2"));
+    return QKeySequence::fromString(text,QKeySequence::PortableText);
+}
+
 class Monitor final : public QThread {
 public:
-    Monitor(Options options,DWORD pid,QObject *receiver,std::function<void(Sample)> deliver)
-        : options(std::move(options)), pid(pid), receiver(receiver), deliver(std::move(deliver)) {}
+    Monitor(Options options,DWORD pid,QObject *receiver,std::function<void(Sample)> deliver,
+            int seconds=-1,QJsonObject config={},std::function<void(bool)> completed={})
+        : QThread(receiver), options(std::move(options)), pid(pid), receiver(receiver), deliver(std::move(deliver)),
+          seconds(seconds),config(std::move(config)),completed(std::move(completed)) {}
+
+    void setHudActive(bool value) { deliverSamples.store(value,std::memory_order_relaxed); }
 
     void stop() {
         const QMutexLocker lock(&mutex);
-        stopped=true;
+        if (!stopped) {
+            stopped=true;
+            stoppedAt=std::chrono::steady_clock::now();
+        }
         wake.wakeAll();
     }
 
 protected:
     void run() override {
+        bool cancelled=false;
+        {
+            const QMutexLocker lock(&mutex);
+            cancelled=stopped;
+        }
+        if (cancelled) {
+            if (seconds>=0) notify(false);
+            return;
+        }
         EngineFrames frames(pid);
         WindowsCounters counters(options);
         CpuSensors cpuSensors(options);
         const bool useFrames=options.has(Fps)||options.has(FrameTime);
+        std::unique_ptr<benchmark::PresentCapture> trace;
+        std::unique_ptr<benchmark::Report> report;
+        using Clock=std::chrono::steady_clock;
+        Clock::time_point startedAt;
+        double elapsed=0;
+        HANDLE target=nullptr;
+        if (seconds>=0) {
+            report=std::make_unique<benchmark::Report>();
+            report->config=config;
+            // Only the selected canvas PID (or a uniquely discovered renderer) is traced.
+            frames.locate();
+            target=OpenProcess(SYNCHRONIZE,FALSE,frames.gamePid());
+            trace=std::make_unique<benchmark::PresentCapture>();
+            startedAt=Clock::now();
+            trace->start(frames.gamePid(),seconds);
+        }
+        const int limit=seconds>0?seconds:benchmark::maxSeconds;
+        auto benchmarkElapsed=[&] {
+            return std::chrono::duration<double>((stopped?stoppedAt:Clock::now())-startedAt).count();
+        };
         for (;;) {
             {
                 const QMutexLocker lock(&mutex);
-                if (stopped) break;
+                if (report) elapsed=benchmarkElapsed();
+                if (stopped || (report && (elapsed>=limit ||
+                    (target && WaitForSingleObject(target,0)==WAIT_OBJECT_0)))) break;
             }
+            QElapsedTimer cycle;cycle.start();
             Sample result;
             if (useFrames) frames.sample(result,options);
-            else if (!pid) frames.locate();
+            else if (!pid) frames.locate(false);
+            const auto sampledAt=Clock::now();
             counters.sample(result,options,frames.gamePid());
             cpuSensors.sample(result);
+            if (trace) trace->checkLimit();
             const QMutexLocker lock(&mutex);
+            if (report) {
+                elapsed=benchmarkElapsed();
+                const double sampleTime=std::chrono::duration<double>(sampledAt-startedAt).count();
+                if (sampleTime<=qMin(double(limit),elapsed)) report->add(sampleTime,result);
+            }
             if (stopped) break;
-            QMetaObject::invokeMethod(receiver,[deliver=deliver,result=std::move(result)]() mutable {
+            if (deliver && deliverSamples.load(std::memory_order_relaxed)) QMetaObject::invokeMethod(receiver,
+                [deliver=deliver,result=std::move(result)]() mutable {
                 deliver(std::move(result));
             },Qt::QueuedConnection);
-            wake.wait(&mutex,options.interval);
+            qint64 delay=qMax<qint64>(1,options.interval-cycle.elapsed());
+            if (report) delay=qMin(delay,qMax<qint64>(1,qint64((limit-elapsed)*1000)));
+            wake.wait(&mutex,unsigned(delay));
+        }
+        if (report) {
+            if (target) CloseHandle(target);
+            report->duration=qBound(0.,elapsed,double(limit));
+            report->trace=trace->finish(report->duration);
+            const bool saved=benchmark::storeReport(report->json());
+            notify(saved);
         }
     }
 
 private:
+    void notify(bool saved) {
+        if (completed) QMetaObject::invokeMethod(receiver,[completed=completed,saved] {completed(saved);},Qt::QueuedConnection);
+    }
     Options options;
     DWORD pid;
     QObject *receiver;
     std::function<void(Sample)> deliver;
+    std::atomic_bool deliverSamples{false};
     QMutex mutex;
     QWaitCondition wake;
     bool stopped=false;
+    std::chrono::steady_clock::time_point stoppedAt;
+    int seconds;
+    QJsonObject config;
+    std::function<void(bool)> completed;
 };
 
 using HudRows=QList<QPair<QString,QString>>;
@@ -146,7 +224,12 @@ private:
 
 class Controller final : public QObject {
 public:
-    Controller() : options(Options::read()) {}
+    Controller() : options(Options::read()) {
+        QSettings settings(profileFile(),QSettings::IniFormat);
+        benchmarkBind=QKeySequence::fromString(settings.value("performance/benchmarkBind").toString(),QKeySequence::PortableText);
+        duration=settings.value("performance/benchmarkDuration",60).toInt();
+        if (duration!=0 && duration!=30 && duration!=60 && duration!=120) duration=60;
+    }
 
     ~Controller() override {
         if (monitor) {
@@ -158,12 +241,47 @@ public:
     }
 
     const QKeySequence &shortcut() const { return options.shortcut; }
+    const QKeySequence &benchmarkShortcut() const { return benchmarkBind; }
+    bool benchmarkActive() const {return benchmarking;}
+    void toggleBenchmark(int selectedDuration=-1) {
+        if (benchmarking) {stopBenchmark();return;}
+        if (!window) return;
+        benchmarking=true;
+        ending=false;
+        benchmarkConfig=snapshot();
+        runDuration=selectedDuration<0?duration:selectedDuration;
+        // Wait for the HUD collector to exit before starting the benchmark collector.
+        if (monitor) {++generation;monitor->stop();}
+        else start();
+        message(QStringLiteral("Бенчмарк запущен"));
+    }
+    void stopBenchmark() {
+        if (!benchmarking || ending) return;
+        if (monitor && workerBenchmark) {
+            ending=true;
+            monitor->stop();
+            message(QStringLiteral("Завершение бенчмарка…"));
+        } else {
+            benchmarking=false;
+            message(QStringLiteral("Замер отменён до запуска"));
+        }
+    }
 
     void setContext(QWidget *owner,bool gameVisible) {
         window=owner;
+        const bool becameActive=!active && gameVisible;
         active=gameVisible;
-        if (!active || !options.enabled || !options.mask) stop();
-        else start();
+        if (becameActive && !pendingNotice.isEmpty() && window) {
+            QToolTip::showText(window->mapToGlobal(QPoint(24,24)),pendingNotice,window,QRect(),2500);
+            pendingNotice.clear();
+        }
+        if (!window) stopBenchmark();
+        if (monitor) monitor->setHudActive(active && options.enabled && options.mask);
+        if (!active || !options.enabled || !options.mask) {
+            hideHud();
+            if (!benchmarking && monitor && !workerBenchmark) {++generation;monitor->stop();}
+        }
+        start();
     }
 
     void position() {
@@ -186,13 +304,20 @@ public:
     QWidget *createPane(QWidget *parent,const std::function<void(bool)> &capture,
                         const std::function<QString(const QKeySequence &)> &validate,
                         const std::function<void()> &bindChanged,
-                        const std::function<QString()> &hideStock) {
+                        const std::function<QString()> &hideStock,
+                        const std::function<QString(const QKeySequence &)> &validateBenchmark={}) {
         auto *pane=new QWidget(parent);
         pane->setObjectName("QuickPerformance");
         auto *column=new QVBoxLayout(pane);
         column->setContentsMargins(12,10,12,8);
 
-        auto *scroll=new QScrollArea(pane);
+        auto *tabs=new QTabWidget(pane);
+        column->addWidget(tabs,1);
+        auto *overlay=new QWidget(tabs);
+        auto *overlayLayout=new QVBoxLayout(overlay);
+        overlayLayout->setContentsMargins(0,0,0,0);
+        tabs->addTab(overlay,QStringLiteral("Оверлей"));
+        auto *scroll=new QScrollArea(overlay);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
         scroll->setStyleSheet(QStringLiteral("QScrollArea, QWidget#PerformanceFields {background:transparent;border:0;}"));
@@ -266,7 +391,7 @@ public:
             if (i==CpuTemp || i==CpuWatts || i==CpuClock || i==CpuHotCore || i==CpuThrottle)
                 flag->setToolTip(lastCpuStatus.isEmpty()?sensorReason():lastCpuStatus);
             else if (i==GpuTemp || i==GpuClock || i==GpuWatts || i==GpuThrottle)
-                flag->setToolTip(QStringLiteral("Требуется поддерживаемый датчик NVML на активной видеокарте NVIDIA."));
+                flag->setToolTip(QStringLiteral("NVML или однозначно сопоставленный GPU LibreHardwareMonitor. Недоступный датчик: н/д."));
             else if (i==Fps || i==FrameTime)
                 flag->setToolTip(QStringLiteral("Нужен счётчик кадров поддерживаемой версии игрового рендерера."));
             flags[i]=flag;
@@ -280,7 +405,7 @@ public:
         form->setColumnStretch(3,1);
         scroll->setWidget(fields);
         scroll->viewport()->setAutoFillBackground(false);
-        column->addWidget(scroll,1);
+        overlayLayout->addWidget(scroll,1);
 
         auto *footer=new QHBoxLayout;
         auto *save=new QPushButton(QStringLiteral("Сохранить"),pane);
@@ -291,15 +416,13 @@ public:
         status->setTextFormat(Qt::PlainText);
         footer->addWidget(save);
         footer->addWidget(status,1);
-        column->addLayout(footer);
+        overlayLayout->addLayout(footer);
         connect(stock,&QPushButton::clicked,pane,[hideStock,status] {status->setText(hideStock());});
         connect(save,&QPushButton::clicked,pane,[=] {
             Options next;
             next.enabled=enabled->isChecked();
             next.rgb=rgb->isChecked();
-            auto shortcutText=bind->value();
-            shortcutText.replace("Win+","Meta+");
-            next.shortcut=QKeySequence::fromString(shortcutText,QKeySequence::PortableText);
+            next.shortcut=bindSequence(bind->value());
             if (!bind->value().isEmpty() && next.shortcut.isEmpty()) {
                 status->setText(QStringLiteral("Клавиша не распознана."));
                 return;
@@ -317,55 +440,186 @@ public:
                 status->setText(QStringLiteral("Не удалось сохранить настройки."));
                 return;
             }
-            stop();
+            hideHud();
+            if (monitor && !workerBenchmark) {++generation;monitor->stop();}
             options=next;
             bindChanged();
             setContext(window,active);
             status->setText(QStringLiteral("Настройки сохранены."));
         });
+        auto *bench=new QWidget(tabs);
+        auto *benchLayout=new QVBoxLayout(bench);
+        auto *description=new QLabel(QStringLiteral("Замер продолжается после закрытия F6. Для покадровой статистики установите PresentMon 2.x CLI. Без него доступны только интервальные метрики."),bench);
+        description->setWordWrap(true);
+        benchLayout->addWidget(description);
+        auto *controls=new QHBoxLayout;
+        auto *length=new QComboBox(bench);
+        for (int value:{30,60,120,0}) length->addItem(value?QString::number(value)+QStringLiteral(" сек"):QStringLiteral("Вручную (до 60 мин)"),value);
+        length->setCurrentIndex(length->findData(duration));
+        controls->addWidget(length);
+        auto *benchBind=new PhraseBindButton(benchmarkBind.toString(QKeySequence::PortableText),true,capture,bench,false);
+        benchBind->setObjectName("BenchmarkBind");
+        controls->addWidget(benchBind);
+        auto *saveBind=new QPushButton(QStringLiteral("Сохранить бинд / время"),bench);
+        saveBind->setAutoDefault(false);
+        controls->addWidget(saveBind);
+        benchLayout->addLayout(controls);
+        benchmarkButton=new QPushButton(benchmarking?QStringLiteral("Остановить"):QStringLiteral("Начать замер"),bench);
+        benchmarkButton->setObjectName("BenchmarkToggle");
+        benchmarkButton->setAutoDefault(false);
+        benchmarkButton->setEnabled(!ending);
+        benchLayout->addWidget(benchmarkButton);
+        benchmarkStatus=new QLabel(lastMessage,bench);
+        benchmarkStatus->setWordWrap(true);
+        benchmarkStatus->setTextFormat(Qt::PlainText);
+        benchLayout->addWidget(benchmarkStatus);
+        benchLayout->addStretch();
+        connect(saveBind,&QPushButton::clicked,bench,[=] {
+            const auto key=bindSequence(benchBind->value());
+            const auto problem=(!benchBind->value().isEmpty() && !ApologyHotkey::keyboard(key,true).key)?QStringLiteral("Клавиша не распознана."):
+                (validateBenchmark?validateBenchmark(key):QString());
+            if (!problem.isEmpty()) {benchmarkStatus->setText(problem);return;}
+            QSettings settings(profileFile(),QSettings::IniFormat);
+            settings.setValue("performance/benchmarkBind",key.toString(QKeySequence::PortableText));
+            settings.setValue("performance/benchmarkDuration",length->currentData().toInt());
+            settings.sync();
+            if (settings.status()!=QSettings::NoError) {benchmarkStatus->setText(QStringLiteral("Ошибка сохранения"));return;}
+            benchmarkBind=key;duration=length->currentData().toInt();
+            bindChanged();
+            benchmarkStatus->setText(QStringLiteral("Настройки сохранены"));
+        });
+        connect(benchmarkButton,&QPushButton::clicked,bench,[this,length] {toggleBenchmark(length->currentData().toInt());});
+        tabs->addTab(bench,QStringLiteral("Бенчмарк"));
+        historyPane=new benchmark::HistoryPane(tabs);
+        tabs->addTab(historyPane,QStringLiteral("История"));
         return pane;
     }
 
 private:
-    static DWORD rendererWindow(QWidget *owner) {
-        struct Match { DWORD owner=0,renderer=0; } match{GetCurrentProcessId(),0};
+    struct Canvas {
+        HWND window=nullptr;
+        DWORD pid=0;
+        bool ambiguous=false;
+    };
+    static Canvas findCanvas(QWidget *owner) {
+        const auto parent=reinterpret_cast<HWND>(owner->effectiveWinId());
+        if (!parent) return {};
+        Canvas match;
         const auto callback=[](HWND child,LPARAM data)->BOOL {
-            auto &out=*reinterpret_cast<Match *>(data);
+            auto &out=*reinterpret_cast<Canvas *>(data);
             wchar_t name[32]{};
             GetClassNameW(child,name,32);
-            if (_wcsicmp(name,L"EtherealCanvas")) return TRUE;
+            if (_wcsicmp(name,L"EtherealCanvas") || !IsWindowVisible(child)) return TRUE;
             DWORD pid=0;
             GetWindowThreadProcessId(child,&pid);
-            if (!pid || pid==out.owner) return TRUE;
-            out.renderer=pid;
-            return FALSE;
+            if (!pid || pid==GetCurrentProcessId()) return TRUE;
+            if (out.window) {
+                out.ambiguous=true;
+                return FALSE;
+            }
+            out.window=child;
+            out.pid=pid;
+            return TRUE;
         };
-        EnumChildWindows(reinterpret_cast<HWND>(owner->effectiveWinId()),callback,reinterpret_cast<LPARAM>(&match));
-        return match.renderer;
+        EnumChildWindows(parent,callback,reinterpret_cast<LPARAM>(&match));
+        if (match.ambiguous) {match.window=nullptr;match.pid=0;}
+        return match;
     }
 
+    QJsonObject snapshot() const {
+        QJsonObject data;
+        if (!window) return data;
+        data["windowWidth"]=window->width();data["windowHeight"]=window->height();
+        if (window->screen()) {
+            data["refreshHz"]=window->screen()->refreshRate();
+            data["screenWidth"]=window->screen()->size().width();
+            data["screenHeight"]=window->screen()->size().height();
+        }
+        data["fullscreen"]=window->isFullScreen();
+        for (const auto *name:{"OriginalResolutionWidth","OriginalResolutionHeight"})
+            if (auto *field=window->findChild<QLineEdit *>(name)) data[name]=field->text();
+        if (auto *stock=window->findChild<QCheckBox *>("EngineShowFps")) data["stockFPS"]=stock->isChecked();
+        // Native settings pages are lazy. Capture only already existing, relevant controls.
+        QJsonObject native;
+        const QRegularExpression relevant(QStringLiteral("^Engine.*(FPS|VSync|Renderer|Graphics|CPU|RAM|Memory|Core|ASTC|Resolution|DPI|Frame|Render)"),QRegularExpression::CaseInsensitiveOption);
+        for (auto *widget:window->findChildren<QWidget *>()) {
+            const auto name=widget->objectName();
+            if (!relevant.match(name).hasMatch()) continue;
+            if (auto *box=qobject_cast<QComboBox *>(widget)) native[name]=box->currentText();
+            else if (auto *check=qobject_cast<QCheckBox *>(widget)) native[name]=check->isChecked();
+            else if (auto *spin=qobject_cast<QSpinBox *>(widget)) native[name]=spin->value();
+            else if (auto *slider=qobject_cast<QSlider *>(widget)) native[name]=slider->value();
+        }
+        if (!native.isEmpty()) data["nativeEngineControls (UI)"]=native;
+        const QSettings profile(profileFile(),QSettings::IniFormat);
+        for (const auto *key:{"density/selectedPreset","inputResponse/options","performance/options","appearance/theme","appearance/rgb"})
+            if (profile.contains(key)) data[key]=QJsonValue::fromVariant(profile.value(key));
+        const auto canvas=findCanvas(window);
+        const DWORD pid=canvas.pid;
+        if (pid) {
+            RECT rect{};
+            if (GetClientRect(canvas.window,&rect)) {
+                data["canvasWidth"]=int(rect.right-rect.left);data["canvasHeight"]=int(rect.bottom-rect.top);
+            }
+            data["rendererPid"]=int(pid);
+            if (HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid)) {
+                DWORD priority=GetPriorityClass(process);
+                if (priority) data["priorityClass"]=int(priority);
+                DWORD_PTR mask=0,system=0;
+                if (GetProcessAffinityMask(process,&mask,&system)) data["affinityMask"]=QString::number(qulonglong(mask),16);
+                CloseHandle(process);
+            }
+        }
+        return data;
+    }
+    void message(const QString &text) {
+        lastMessage=text;
+        if (benchmarkStatus) benchmarkStatus->setText(text);
+        if (benchmarkButton) {
+            benchmarkButton->setText(benchmarking?QStringLiteral("Остановить"):QStringLiteral("Начать замер"));
+            benchmarkButton->setEnabled(!ending);
+        }
+        if (window && active) {
+            pendingNotice.clear();
+            QToolTip::showText(window->mapToGlobal(QPoint(24,24)),text,window,QRect(),2500);
+        } else {
+            pendingNotice=text;
+        }
+    }
     void start() {
-        if (monitor || !window || !active || !options.enabled || !options.mask) return;
+        if (monitor || !window) return;
+        const bool bench=benchmarking && !ending;
+        if (!bench && (!active || !options.enabled || !options.mask)) return;
         const auto runId=++generation;
-        const bool background=options.mask & ~(1u<<RefreshRate);
-        if (!background) {
+        Options collect=options;
+        if (bench) {
+            collect.mask|=benchmark::benchmarkMask;
+            collect.interval=qMin(1000,options.interval);
+        }
+        if (!bench && !(collect.mask & ~(1u<<RefreshRate))) {
             refresh({});
             return;
         }
-        monitor=new Monitor(options,rendererWindow(window),this,[this,runId](Sample sample) {
+        workerBenchmark=bench;
+        monitor=new Monitor(collect,findCanvas(window).pid,this,[this,runId](Sample sample) {
             if (runId==generation && active && options.enabled) refresh(sample);
+        },bench?runDuration:-1,benchmarkConfig,[this](bool saved) {
+            benchmarking=false;ending=false;
+            if (historyPane && historyPane->isVisible()) historyPane->reload();
+            message(saved?QStringLiteral("Бенчмарк завершён. Отчёт в истории."):
+                QStringLiteral("Бенчмарк завершён, но не удалось сохранить отчёт."));
         });
+        monitor->setHudActive(active && options.enabled && options.mask);
         connect(monitor,&QThread::finished,this,[this,worker=monitor] {
-            if (monitor==worker) monitor=nullptr;
+            worker->wait();
+            if (monitor==worker) {monitor=nullptr;workerBenchmark=false;}
             worker->deleteLater();
             start();
         });
         monitor->start(QThread::LowPriority);
     }
 
-    void stop() {
-        ++generation;
-        if (monitor) monitor->stop();
+    void hideHud() {
         if (auto *old=hud.data()) {
             hud=nullptr;
             old->hide();
@@ -381,11 +635,13 @@ private:
         if (!sample.cpuSensorStatus.isEmpty()) lastCpuStatus=sample.cpuSensorStatus;
         HudRows lines;
         for (int i=0;i<Count;++i) {
-            if (!options.has(Metric(i)) || sample.values[i].isEmpty() || (i==Fps && sample.stockHudEnabled)) continue;
-            auto value=sample.values[i];
+            if (!options.has(Metric(i)) || i==ReservedMetric || (i==Fps && sample.stockHudEnabled)) continue;
+            auto value=sample.values[i].isEmpty()?QStringLiteral("н/д"):sample.values[i];
             if (i==Fps && value.endsWith(" FPS")) value.chop(4);
             lines.append({QString::fromUtf8(labels[i]),value});
         }
+        if (!sample.gpuName.isEmpty() && (options.has(GpuLoad)||options.has(GpuTemp)||options.has(GpuClock)||options.has(GpuWatts)||options.has(Vram)))
+            lines.append({QStringLiteral("Адаптер"),sample.gpuName});
         if (lines.isEmpty()) {
             if (hud) hud->hide();
             return;
@@ -402,7 +658,14 @@ private:
     QString lastCpuStatus;
     Monitor *monitor=nullptr;
     quint64 generation=0;
-    bool active=false;
+    bool active=false,benchmarking=false,ending=false,workerBenchmark=false;
+    int duration=60,runDuration=60;
+    QKeySequence benchmarkBind;
+    QJsonObject benchmarkConfig;
+    QString lastMessage,pendingNotice;
+    QPointer<QPushButton> benchmarkButton;
+    QPointer<QLabel> benchmarkStatus;
+    QPointer<benchmark::HistoryPane> historyPane;
 };
 
 } // namespace performance

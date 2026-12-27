@@ -28,3 +28,7 @@ Apology работает поверх совместимого XANTARES x64. Blu
 Рамки и разделители из `gothic_style.h` используются также в отрисовке главного экрана, настроек и F6. Цвета металла и акцент берутся из Obsidian, Dragon Blood, Royal Gold, Amethyst или Custom. RGB использует текущую фазу в существующих областях переливания. Нулевая интенсивность свечения убирает ореол при наведении, сохраняя контрастную рамку для обратной связи. Фоны используют существующий кэш по размеру, масштабу и DPI. Масштабированный герб хранится в ограниченном `QPixmapCache`. Отрисовка геометрии зависит от событий Qt, а таймеры переливания останавливаются при скрытии соответствующих поверхностей.
 
 Выполняйте визуальную приёмку совместимого клиента по [инструкции для локального Codex](GOTHIC-UI-REVIEW.md).
+
+## Apology Performance
+
+`performance.h` использует один worker для HUD и/или benchmark, `performance_metrics.h` отвечает за PDH/DXGI/NVML/renderer, `performance_cpu_sensors.h` — demand-driven helper LHM. `performance_benchmark.h` владеет временным PresentMon-сеансом, расчётом и JSON истории; независимое C++17 ядро в `performance_benchmark_core.h`, представление истории в `performance_history_ui.h`. История и настройки локальны. Формат отчёта, ограничения и запуск описаны в [PERFORMANCE.md](PERFORMANCE.md).

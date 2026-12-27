@@ -371,6 +371,7 @@ public:
         sounds.shutdown();
         unregisterBind();
         unregisterPerformanceBind();
+        unregisterBenchmarkBind();
         unregisterCaptureBind();
         if (foregroundEvents) UnhookWinEvent(foregroundEvents);
         if (foregroundController==this) foregroundController=nullptr;
@@ -388,6 +389,7 @@ public:
                 connect(bar,&QTabBar::currentChanged,this,[this] {
                     sounds.setGameWindow(nullptr);
                     capture.stop();
+                    performance.stopBenchmark();
                     if (!gameSelected()) close();
                     response.gameContext(standoffSelected());
                     updateRegistration();
@@ -428,12 +430,13 @@ public:
                 sounds.setGameWindow(nullptr);
                 close();
                 phrases.setGameWindow(nullptr);
-                performance.setContext(nullptr,false);
+                performance.setContext(type==QEvent::Hide && main->isMinimized()?main.data():nullptr,false);
                 reticleLayer.setContext(nullptr,false);
                 response.gameContext(false);
                 capture.stop();
                 unregisterCaptureBind();
                 unregisterPerformanceBind();
+                unregisterBenchmarkBind();
             }
         }
         if (panel && widget==panel && type==QEvent::Close && !closing) {
@@ -491,10 +494,20 @@ public:
             return true;
         }
         if (msg->wParam==performanceHotkeyId && performanceRegistered) {
-            const auto keys=ApologyHotkey::keyboard(performance.shortcut());
+            const auto keys=ApologyHotkey::keyboard(performance.shortcut(),true);
             if (keys.key==HIWORD(msg->lParam) &&
                 keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
                 gameSelected() && !panel && foregroundClient()) performance.toggle();
+            if (result) *result=0;
+            return true;
+        }
+        if (msg->wParam==benchmarkHotkeyId && benchmarkRegistered) {
+            const auto keys=ApologyHotkey::keyboard(performance.benchmarkShortcut(),true);
+            if (keys.key==HIWORD(msg->lParam) &&
+                keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
+                gameSelected() && main->isVisible() && !main->isMinimized() &&
+                !panel && !settingsOpen && !binding && !phraseCapturing && !closing && foregroundClient())
+                performance.toggleBenchmark();
             if (result) *result=0;
             return true;
         }
@@ -509,6 +522,7 @@ private:
     static constexpr int hotkeyId=0x6a61;
     static constexpr int performanceHotkeyId=0x6a62;
     static constexpr int captureHotkeyId=0x6a63;
+    static constexpr int benchmarkHotkeyId=0x6a64;
     inline static QuickMenuController *foregroundController=nullptr;
     static void CALLBACK foregroundChanged(HWINEVENTHOOK,DWORD,HWND foreground,LONG,LONG,DWORD,DWORD) {
         if (auto *controller=foregroundController) {
@@ -546,6 +560,10 @@ private:
         if (performanceRegistered) UnregisterHotKey(nullptr,performanceHotkeyId);
         performanceRegistered=false;
     }
+    void unregisterBenchmarkBind() {
+        if (benchmarkRegistered) UnregisterHotKey(nullptr,benchmarkHotkeyId);
+        benchmarkRegistered=false;
+    }
     void unregisterCaptureBind() {
         if (captureRegistered) UnregisterHotKey(nullptr,captureHotkeyId);
         captureRegistered=false;
@@ -572,7 +590,8 @@ private:
             const auto candidate=input->keySequence();
             const auto keys=ApologyHotkey::keyboard(candidate);
             if (!keys.key || keys.mouse() || keys==ApologyHotkey::keyboard(shortcut) ||
-                keys==ApologyHotkey::keyboard(performance.shortcut()) || phrases.uses(candidate) ||
+                keys==ApologyHotkey::keyboard(performance.shortcut(),true) ||
+                keys==ApologyHotkey::keyboard(performance.benchmarkShortcut(),true) || phrases.uses(candidate) ||
                 !RegisterHotKey(nullptr,captureHotkeyId,keys.mods|MOD_NOREPEAT,keys.key)) {
                 QMessageBox::warning(parent,QStringLiteral("Бинд записи"),
                     QStringLiteral("Выбери свободный клавиатурный бинд."));
@@ -584,15 +603,17 @@ private:
         binding=false;
         updateRegistration();
     }
-    QString validatePerformanceBind(const QKeySequence &candidate) const {
+    QString validatePerformanceBind(const QKeySequence &candidate,bool benchmark=false) const {
         if (candidate.isEmpty()) return {};
-        const auto keys=ApologyHotkey::keyboard(candidate);
+        const auto keys=ApologyHotkey::keyboard(candidate,true);
         if (!keys.key || keys.mouse()) return QStringLiteral("Выбери клавиатурный бинд.");
         if (keys==ApologyHotkey::keyboard(shortcut) || keys==ApologyHotkey::keyboard(capture.bind()) ||
-            phrases.uses(candidate)) return QStringLiteral("Бинд занят быстрым меню, записью или Toolza.");
-        if (!RegisterHotKey(nullptr,performanceHotkeyId,keys.mods|MOD_NOREPEAT,keys.key))
+            keys==ApologyHotkey::keyboard(benchmark?performance.shortcut():performance.benchmarkShortcut(),true) ||
+            phrases.uses(keys)) return QStringLiteral("Бинд занят быстрым меню, записью, Performance или Toolza.");
+        const int id=benchmark?benchmarkHotkeyId:performanceHotkeyId;
+        if (!RegisterHotKey(nullptr,id,keys.mods|MOD_NOREPEAT,keys.key))
             return QStringLiteral("Windows не зарегистрировала этот бинд.");
-        UnregisterHotKey(nullptr,performanceHotkeyId);
+        UnregisterHotKey(nullptr,id);
         return {};
     }
     void updateSoundContext() {
@@ -611,10 +632,16 @@ private:
         phrases.setGameWindow(phrasesActive ? reinterpret_cast<HWND>(main->effectiveWinId()) : nullptr);
         const bool performanceActive=should && !panel && main->isVisible() && !main->isMinimized();
         if (!performanceActive) unregisterPerformanceBind();
-        else if (!performanceRegistered && virtualKey(performance.shortcut()))
-            performanceRegistered=RegisterHotKey(nullptr,performanceHotkeyId,
-                modifiers(performance.shortcut()),virtualKey(performance.shortcut()));
+        else if (!performanceRegistered) {
+            const auto keys=ApologyHotkey::keyboard(performance.shortcut(),true);
+            if (keys.key) performanceRegistered=RegisterHotKey(nullptr,performanceHotkeyId,keys.mods|MOD_NOREPEAT,keys.key);
+        }
         const bool captureActive=performanceActive && !settingsOpen;
+        if (!captureActive) unregisterBenchmarkBind();
+        else if (!benchmarkRegistered) {
+            const auto keys=ApologyHotkey::keyboard(performance.benchmarkShortcut(),true);
+            if (keys.key) benchmarkRegistered=RegisterHotKey(nullptr,benchmarkHotkeyId,keys.mods|MOD_NOREPEAT,keys.key);
+        }
         if (!captureActive) unregisterCaptureBind();
         else if (!captureRegistered && virtualKey(capture.bind()))
             captureRegistered=RegisterHotKey(nullptr,captureHotkeyId,modifiers(capture.bind()),virtualKey(capture.bind()));
@@ -639,8 +666,10 @@ private:
         if (dialog.exec()==QDialog::Accepted) {
             const auto candidate=input->keySequence();
             if (phrases.uses(candidate) || ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(capture.bind()) ||
+                (!performance.benchmarkShortcut().isEmpty() &&
+                    ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(performance.benchmarkShortcut(),true)) ||
                 (!performance.shortcut().isEmpty() &&
-                                            ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(performance.shortcut()))) {
+                                            ApologyHotkey::keyboard(candidate)==ApologyHotkey::keyboard(performance.shortcut(),true))) {
                 QMessageBox::warning(parent,QStringLiteral("Бинд"),QStringLiteral("Клавиша назначена в Toolza, Performance или записи."));
             } else if (virtualKey(candidate)) {
                 // Validate global reservation briefly even if the game is not selected.
@@ -722,6 +751,7 @@ private:
         sounds.setGameWindow(nullptr);
         phrases.setGameWindow(nullptr);
         unregisterPerformanceBind();
+        unregisterBenchmarkBind();
         unregisterCaptureBind();
         capture.context(main,false);
         performance.setContext(main,false);
@@ -735,13 +765,14 @@ private:
                 return phrases.createPane(parent,[this] {return shortcut;},[this](bool active) {
                     phraseCapturing=active;
                     updateRegistration();
-                },[this] {return performance.shortcut();},[this] {return capture.bind();});
+                },[this] {return performance.shortcut();},[this] {return capture.bind();},[this] {return performance.benchmarkShortcut();});
             },[this](QWidget *parent) {
                 return performance.createPane(parent,
                     [this](bool active) { phraseCapturing=active; updateRegistration(); },
                     [this](const QKeySequence &bind) {return validatePerformanceBind(bind);},
-                    [this] {unregisterPerformanceBind(); updateRegistration();},
-                    [this] {return turnOffStockFps();});
+                    [this] {unregisterPerformanceBind(); unregisterBenchmarkBind(); updateRegistration();},
+                    [this] {return turnOffStockFps();},
+                    [this](const QKeySequence &bind) {return validatePerformanceBind(bind,true);});
             },standoffSelected() ? &response : nullptr,[this](QWidget *parent) {
                 return capture.createPane(parent,[this] {toggleCapture();},
                     [this](QWidget *widget) {editCaptureBind(widget);},
@@ -883,5 +914,5 @@ private:
     QRect savedWindow;
     bool savedClipValid=false;
     int nativePageIndex=0;
-    bool registered=false,performanceRegistered=false,captureRegistered=false,binding=false,closing=false,phraseCapturing=false;
+    bool registered=false,performanceRegistered=false,benchmarkRegistered=false,captureRegistered=false,binding=false,closing=false,phraseCapturing=false;
 };
