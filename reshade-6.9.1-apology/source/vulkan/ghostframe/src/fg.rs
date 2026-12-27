@@ -145,6 +145,7 @@ pub struct FrameGen {
     ubufs: Vec<Buf>,
     newest: usize,
     layouts_initialized: bool,
+    pyramid_valid: bool,
 }
 
 fn check(r: vk::Result, what: &str) -> Result<(), String> {
@@ -243,6 +244,9 @@ impl FrameGen {
         self.modules.push(module);
         let layouts = [layout];
         let pli = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
+        let reticle = [vk::PushConstantRange::default()
+            .stage_flags(vk::ShaderStageFlags::COMPUTE).size(24)];
+        let pli = if entry == c"compose" { pli.push_constant_ranges(&reticle) } else { pli };
         let mut pl = vk::PipelineLayout::null();
         check((fp.create_pipeline_layout)(dev, &pli, std::ptr::null(), &mut pl), "vkCreatePipelineLayout")?;
         self.pipe_layouts.push(pl);
@@ -347,6 +351,7 @@ impl FrameGen {
             ubufs: Vec::new(),
             newest: 1,
             layouts_initialized: false,
+            pyramid_valid: false,
         };
 
         use vk::DescriptorType as T;
@@ -584,25 +589,15 @@ impl FrameGen {
         (self.d.fp.cmd_copy_image)(cmd, src, src_layout, dst, dst_layout, 1, &region);
     }
 
-    // Carry the centre HUD through as pixels from the current source. The
-    // surrounding scene still uses the upstream Ghostframe compute output.
-    unsafe fn copy_crosshair(&self, cmd: vk::CommandBuffer, source: vk::Image, target: vk::Image, radius: u32) {
-        let radius = radius.clamp(24, 128).min(self.w.min(self.h) / 2);
-        let offset = vk::Offset3D {
-            x: (self.w / 2 - radius) as i32,
-            y: (self.h / 2 - radius) as i32,
-            z: 0,
-        };
-        let layers = vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-        let region = vk::ImageCopy::default().src_subresource(layers).dst_subresource(layers)
-            .src_offset(offset).dst_offset(offset)
-            .extent(vk::Extent3D { width: radius * 2, height: radius * 2, depth: 1 });
-        (self.d.fp.cmd_copy_image)(cmd, source, vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-            target, vk::ImageLayout::TRANSFER_DST_OPTIMAL, 1, &region);
+    unsafe fn build_pyramid(&self, cmd: vk::CommandBuffer, slot: usize) {
+        for (level, size) in self.levels.iter().enumerate() {
+            self.dispatch(cmd, if level == 0 { 0 } else { 1 }, self.pyr_sets[slot][level],
+                size.w.div_ceil(16), size.h.div_ceil(16));
+        }
     }
 
     /// Record the current source and, if requested, its midpoint with the previous source.
-    pub unsafe fn record(&self, cmd: vk::CommandBuffer, real: vk::Image, target: vk::Image, crosshair_radius: u32) {
+    pub unsafe fn record(&self, cmd: vk::CommandBuffer, real: vk::Image, target: vk::Image, reticle: &[f32; 6]) {
         if !self.layouts_initialized {
             self.initialize_layouts(cmd);
         }
@@ -618,13 +613,12 @@ impl FrameGen {
         self.copy_full(cmd, real, L::TRANSFER_SRC_OPTIMAL, self.slots[nb].color.image, L::GENERAL);
         self.memory_barrier(cmd, S::TRANSFER, S::COMPUTE_SHADER, A::TRANSFER_WRITE, A::SHADER_READ);
 
-        // 2. Its luma pyramid.
-        for (l, lv) in self.levels.iter().enumerate() {
-            self.dispatch(cmd, if l == 0 { 0 } else { 1 }, self.pyr_sets[nb][l], lv.w.div_ceil(16), lv.h.div_ceil(16));
-        }
-
-        // 3. Motion search and the in-between frame, into a swapchain image.
+        // Copy-only frames need no pyramid. Build it later if the next pair needs it.
         if target != vk::Image::null() {
+            if !self.pyramid_valid {
+                self.build_pyramid(cmd, self.newest);
+            }
+            self.build_pyramid(cmd, nb);
             for p in &self.passes {
                 // search (2): one workgroup per block; median (3): 8x8 blocks per group
                 if p.pipeline == 2 {
@@ -633,13 +627,12 @@ impl FrameGen {
                     self.dispatch(cmd, p.pipeline, p.sets[nb], p.gw.div_ceil(8), p.gh.div_ceil(8));
                 }
             }
+            (self.d.fp.cmd_push_constants)(cmd, self.pipe_layouts[4], vk::ShaderStageFlags::COMPUTE,
+                0, 24, reticle.as_ptr().cast());
             self.dispatch(cmd, 4, self.compose_sets[nb], self.w.div_ceil(16), self.h.div_ceil(16));
             self.memory_barrier(cmd, S::COMPUTE_SHADER, S::TRANSFER, A::SHADER_WRITE, A::TRANSFER_READ);
             self.image_barrier(cmd, target, L::UNDEFINED, L::TRANSFER_DST_OPTIMAL, S::TRANSFER, S::TRANSFER, A::empty(), A::TRANSFER_WRITE);
             self.copy_full(cmd, self.out.image, L::GENERAL, target, L::TRANSFER_DST_OPTIMAL);
-            // The centre writes overlap the full synthetic-image copy.
-            self.memory_barrier(cmd, S::TRANSFER, S::TRANSFER, A::TRANSFER_WRITE, A::TRANSFER_WRITE);
-            self.copy_crosshair(cmd, real, target, crosshair_radius);
             self.image_barrier(cmd, target, L::TRANSFER_DST_OPTIMAL, L::PRESENT_SRC_KHR, S::TRANSFER, S::BOTTOM_OF_PIPE, A::TRANSFER_WRITE, A::empty());
             self.memory_barrier(cmd, S::TRANSFER, S::COMPUTE_SHADER, A::TRANSFER_READ, A::SHADER_WRITE);
         }
@@ -647,7 +640,8 @@ impl FrameGen {
     }
 
     /// Advance the history only after the host submitted the commands successfully.
-    pub fn commit(&mut self) {
+    pub fn commit(&mut self, generated: bool) {
+        self.pyramid_valid = generated;
         self.newest = 1 - self.newest;
         self.layouts_initialized = true;
     }

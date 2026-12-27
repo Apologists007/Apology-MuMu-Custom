@@ -227,7 +227,7 @@ private:
 
 class Controller final : public QObject {
 public:
-    Controller() : options(Options::read()) {
+    Controller() : options(Options::read()), fgMetrics(apology_fg::saved_hud()) {
         QSettings settings(profileFile(),QSettings::IniFormat);
         settingsFps=settings.value("performance/settingsFps",options.enabled && options.has(Fps)).toBool();
         benchmarkBind=QKeySequence::fromString(settings.value("performance/benchmarkBind").toString(),QKeySequence::PortableText);
@@ -535,8 +535,16 @@ public:
         tabs->addTab(bench,QStringLiteral("Бенчмарк"));
         historyPane=new benchmark::HistoryPane(tabs);
         tabs->addTab(historyPane,QStringLiteral("История"));
-        tabs->addTab(new apology_fg::Pane(tabs,[this] {return findCanvas(window).pid;}),
-                     QStringLiteral("Генерация кадров"));
+        tabs->addTab(new apology_fg::Pane(tabs,[this] {return findCanvas(window).pid;},fgMetrics,
+            [this](DWORD mask) {
+                QSettings settings(profileFile(),QSettings::IniFormat);
+                settings.setValue("performance/fgHud", uint(mask));
+                settings.sync();
+                if (settings.status()!=QSettings::NoError) return false;
+                fgMetrics=mask;
+                setContext(window,active);
+                return true;
+            }),QStringLiteral("Генерация кадров"));
         return pane;
     }
 
@@ -635,7 +643,7 @@ private:
         return (options.enabled?(options.mask & ~(1u<<Fps)):0u) | (settingsFps?(1u<<Fps):0u);
     }
 
-    bool wantsHud() const {return active && (hudMask() || fgHud);}
+    bool wantsHud() const {return active && (hudMask() || (fgHud && fgMetrics));}
 
     void start() {
         if (monitor || !window) return;
@@ -649,7 +657,7 @@ private:
             collect.mask|=options.mask|benchmark::benchmarkMask;
             collect.interval=qMin(1000,options.interval);
         }
-        if (!bench && !fgHud && !(collect.mask & ~(1u<<RefreshRate))) {
+        if (!bench && !(fgHud && fgMetrics) && !(collect.mask & ~(1u<<RefreshRate))) {
             refresh({});
             return;
         }
@@ -697,10 +705,24 @@ private:
             lines.append({label,value});
         }
         if (fgHud) {
+            using namespace apology_fg;
+            const auto &fg=sample.frameGeneration;
             const auto formatRate=[](double rate) {return rate>=0?number(rate):QStringLiteral("…");};
-            lines.append({QStringLiteral("FPS вывода (Vulkan)"),formatRate(sample.frameGeneration.total())});
-            lines.append({QStringLiteral("FG исходные FPS"),formatRate(sample.frameGeneration.original)});
-            lines.append({QStringLiteral("FG сгенерированные FPS"),formatRate(sample.frameGeneration.generated)});
+            const auto milliseconds=[](DWORD us) {return us?number(us/1000.,2)+QStringLiteral(" мс"):QStringLiteral("н/д");};
+            if (fgMetrics & hud_total) lines.append({QStringLiteral("FPS вывода (Vulkan)"),formatRate(fg.total())});
+            if (fgMetrics & hud_original) lines.append({QStringLiteral("FG исходные FPS"),formatRate(fg.original)});
+            if (fgMetrics & hud_generated) lines.append({QStringLiteral("FG сгенерированные FPS"),formatRate(fg.generated)});
+            if (fgMetrics & hud_gpu) lines.append({QStringLiteral("FG время GPU"),milliseconds(fg.timing.gpu_us)});
+            if (fgMetrics & hud_intervals) {
+                lines.append({QStringLiteral("Present исходников"),milliseconds(fg.timing.original_interval_us)});
+                lines.append({QStringLiteral("Present всех кадров"),milliseconds(fg.timing.present_interval_us)});
+            }
+            if (fgMetrics & hud_skips) {
+                lines.append({QStringLiteral("Пропуски FG с запуска"),
+                    QStringLiteral("буфер %1 / очередь %2 / срок %3 / ошибка %4 / режим %5")
+                        .arg(fg.skipped.no_image).arg(fg.skipped.busy).arg(fg.skipped.deadline)
+                        .arg(fg.skipped.rejected).arg(fg.skipped.policy)});
+            }
         }
         constexpr quint32 gpuMetrics=(1u<<GpuLoad)|(1u<<GpuTemp)|(1u<<GpuClock)|(1u<<GpuWatts)|(1u<<Vram);
         if (!sample.gpuName.isEmpty() && (metrics & gpuMetrics))
@@ -716,6 +738,7 @@ private:
     }
 
     Options options;
+    DWORD fgMetrics;
     QPointer<QWidget> window;
     QPointer<Hud> hud;
     QList<QPointer<QCheckBox>> fpsControls;

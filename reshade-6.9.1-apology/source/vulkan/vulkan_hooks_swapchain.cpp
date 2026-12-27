@@ -669,7 +669,7 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 		result = trampoline(queue, &present_info);
 #if APOLOGY_FRAME_GENERATION
 	if (swapchain != nullptr && swapchain->frame_generation)
-		reshade::vulkan::apology_frame_generation::report_original(result);
+		swapchain->frame_generation->report_original(result);
 #endif
 #ifdef _WIN32
 	g_in_dxgi_runtime = false;

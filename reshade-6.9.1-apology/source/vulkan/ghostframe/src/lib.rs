@@ -49,14 +49,14 @@ unsafe extern "C" fn apology_ghostframe_record(
     command: vk::CommandBuffer,
     source: vk::Image,
     generated: vk::Image,
-    crosshair_radius: u32,
+    reticle: &[f32; 6],
 ) {
-    core.record(command, source, generated, crosshair_radius);
+    core.record(command, source, generated, reticle);
 }
 
 #[no_mangle]
-unsafe extern "C" fn apology_ghostframe_commit(core: &mut fg::FrameGen) {
-    core.commit();
+unsafe extern "C" fn apology_ghostframe_commit(core: &mut fg::FrameGen, generated: u32) {
+    core.commit(generated != 0);
 }
 
 #[no_mangle]

@@ -48,7 +48,7 @@ int main(int argc,char **argv) {
     if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
     auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
     auto *fgMode=fg?fg->findChild<QComboBox *>("PerformanceFrameGenerationMode"):nullptr;
-    if (!fgMode || fgMode->isEnabled() || fgMode->count()!=3 || fgMode->currentData().toInt()!=0 ||
+    if (!fgMode || fgMode->isEnabled() || fgMode->count()!=5 || fgMode->currentData().toInt()!=0 ||
         performanceTabs->indexOf(fg)<0) return 21;
     auto *renderFps=pane->findChild<QCheckBox *>("PerformanceMetric0");
     QCheckBox mirror;

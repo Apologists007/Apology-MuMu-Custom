@@ -17,7 +17,7 @@ namespace reshade::vulkan
         static std::shared_ptr<apology_frame_generation> prepare(device_impl *device,
             const VkSwapchainCreateInfoKHR &info, HWND window, const std::vector<VkImage> &images);
         ~apology_frame_generation();
-        static void report_original(VkResult result);
+        void report_original(VkResult result);
 
         // Returns true when this function already submitted the application's present.
         bool present(command_queue_impl *queue, const VkPresentInfoKHR &info,

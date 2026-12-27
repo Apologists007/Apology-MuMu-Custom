@@ -14,8 +14,8 @@ extern "C" {
     ghostframe_core *apology_ghostframe_create(VkDevice device, PFN_vkGetDeviceProcAddr get_device_proc_addr,
         const VkPhysicalDeviceMemoryProperties *memory, uint32_t float_filter, VkFormat format,
         uint32_t width, uint32_t height, char *error, size_t error_capacity);
-    void apology_ghostframe_record(const ghostframe_core *core, VkCommandBuffer command, VkImage source, VkImage generated, uint32_t crosshair_radius);
-    void apology_ghostframe_commit(ghostframe_core *core);
+    void apology_ghostframe_record(const ghostframe_core *core, VkCommandBuffer command, VkImage source, VkImage generated, const float *reticle);
+    void apology_ghostframe_commit(ghostframe_core *core, uint32_t generated);
     void apology_ghostframe_destroy(ghostframe_core *core);
 }
 
@@ -57,6 +57,34 @@ namespace
         return 0;
     }
 
+    DWORD ticks_to_us(int64_t ticks)
+    {
+        return static_cast<DWORD>((std::clamp)(ticks * 1000000 / frequency(), int64_t{0}, int64_t{1000000}));
+    }
+
+    std::array<float, 4> canvas_geometry(HWND window, VkExtent2D extent)
+    {
+        RECT client{};
+        if (!GetClientRect(window, &client) || IsRectEmpty(&client))
+            return {extent.width * .5f, extent.height * .5f, 1.f, 1.f};
+        const float scale_x = float(extent.width) / (client.right - client.left);
+        const float scale_y = float(extent.height) / (client.bottom - client.top);
+        for (HWND canvas = window; canvas; canvas = GetAncestor(canvas, GA_PARENT)) {
+            wchar_t name[32]{};
+            if (!GetClassNameW(canvas, name, 32) || _wcsicmp(name, L"EtherealCanvas"))
+                continue;
+            RECT surface{};
+            if (GetClientRect(canvas, &surface) && !IsRectEmpty(&surface)) {
+                POINT centre{(surface.left + surface.right) / 2, (surface.top + surface.bottom) / 2};
+                MapWindowPoints(canvas, window, &centre, 1);
+                if (PtInRect(&client, centre))
+                    return {centre.x * scale_x, centre.y * scale_y, scale_x, scale_y};
+            }
+            break;
+        }
+        return {extent.width * .5f, extent.height * .5f, scale_x, scale_y};
+    }
+
     bool present_succeeded(VkResult result)
     {
         return result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
@@ -83,6 +111,7 @@ namespace reshade::vulkan
             VkFence fence = VK_NULL_HANDLE;
             VkSemaphore acquired = VK_NULL_HANDLE;
             bool in_flight = false;
+            bool timed = false;
         };
 
         device_impl *device;
@@ -90,9 +119,20 @@ namespace reshade::vulkan
         VkCommandPool pool = VK_NULL_HANDLE;
         std::array<submission, 3> submissions{};
         std::vector<VkSemaphore> present_ready;
-        std::vector<VkSemaphore> waits;
-        std::vector<VkPipelineStageFlags> stages;
+        static constexpr uint32_t max_input_waits = 32;
+        std::array<VkSemaphore, max_input_waits + 1> waits{};
+        std::array<VkPipelineStageFlags, max_input_waits + 1> stages{};
         ghostframe_core *core = nullptr;
+        VkQueryPool timestamps = VK_NULL_HANDLE;
+        uint64_t timestamp_frequency = 0;
+        uint64_t timestamp_mask = 0;
+        int pending_synthetic = -1;
+        double gpu_estimate_us = 0;
+        int64_t last_gpu_sample = 0;
+        int64_t last_actual_present = 0;
+        int64_t last_original_present = 0;
+        uint32_t active_source_rate = 0;
+        std::array<float, 4> canvas{};
         HANDLE timer = nullptr;
         unsigned refresh = 0;
         size_t next_submission = 0;
@@ -105,8 +145,7 @@ namespace reshade::vulkan
         resources(device_impl *device, command_queue_impl *queue, size_t image_count) :
             device(device), queue(queue), present_ready(image_count, VK_NULL_HANDLE)
         {
-            waits.reserve(8);
-            stages.reserve(8);
+            stages.fill(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
         }
 
         ~resources()
@@ -122,6 +161,7 @@ namespace reshade::vulkan
             }
             for (const auto semaphore : present_ready)
                 vk.DestroySemaphore(device->_orig, semaphore, nullptr);
+            vk.DestroyQueryPool(device->_orig, timestamps, nullptr);
             vk.DestroyCommandPool(device->_orig, pool, nullptr);
             apology_ghostframe_destroy(core);
             if (timer)
@@ -136,7 +176,7 @@ namespace reshade::vulkan
             LARGE_INTEGER due;
             due.QuadPart = -(std::max)(int64_t{1}, remaining * 10000000 / frequency());
             const auto timeout = static_cast<DWORD>((remaining * 1000 + frequency() - 1) / frequency() + 2);
-            if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+            if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
                 WaitForSingleObject(timer, timeout);
         }
 
@@ -147,25 +187,66 @@ namespace reshade::vulkan
             next_source = 0;
         }
 
-        int64_t pace_source(int64_t now, int64_t display_period)
+        int64_t pace_source(int64_t now, int64_t period)
         {
             if (next_source > now)
                 wait_until(next_source);
             const int64_t paced = counter();
             // Keep the phase through small timer overshoots and rebase only if
             // the application fell behind. Avoid drifting below half refresh.
-            if (!next_source || paced - next_source > display_period)
+            if (!next_source || paced - next_source > period / 2)
                 next_source = paced;
-            next_source += 2 * display_period;
+            next_source += period;
             return paced;
         }
 
-        double available_slots(int64_t elapsed, int64_t display_period)
+        void observe_source(int64_t elapsed)
         {
             source_interval = source_interval > 0 ? source_interval * 0.875 + elapsed * 0.125 : static_cast<double>(elapsed);
+        }
+
+        double available_slots(int64_t display_period) const
+        {
             const double available = source_interval / display_period - 1.0;
             // Give a source near exactly half refresh a full slot despite small frame-time jitter.
             return available >= 0.96 ? 1.0 : (std::max)(0.0, available);
+        }
+
+        bool ready(size_t index, apology_fg::control *control)
+        {
+            auto &slot = submissions[index];
+            const auto &vk = device->_dispatch_table;
+            if (slot.in_flight && vk.GetFenceStatus(device->_orig, slot.fence) != VK_SUCCESS)
+                return false;
+            if (slot.timed) {
+                uint64_t stamps[2]{};
+                // The submit fence is complete. Never ask the driver to wait for a query.
+                if (vk.GetQueryPoolResults(device->_orig, timestamps, uint32_t(index * 2), 2,
+                    sizeof(stamps), stamps, sizeof(stamps[0]), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                    const double us = double((stamps[1] - stamps[0]) & timestamp_mask) * 1000000.0 / timestamp_frequency;
+                    gpu_estimate_us = gpu_estimate_us > 0 ? gpu_estimate_us * .75 + us * .25 : us;
+                    last_gpu_sample = counter();
+                    control->set_gpu_us(static_cast<DWORD>((std::clamp)(us, 1.0, 1000000.0)));
+                }
+                slot.timed = false;
+            }
+            slot.in_flight = false;
+            if (pending_synthetic == static_cast<int>(index))
+                pending_synthetic = -1;
+            return true;
+        }
+
+        void record_present(apology_fg::control *control, bool original)
+        {
+            const auto now = counter();
+            if (last_actual_present)
+                control->set_present_interval_us(ticks_to_us(now - last_actual_present));
+            last_actual_present = now;
+            if (original) {
+                if (last_original_present)
+                    control->set_original_interval_us(ticks_to_us(now - last_original_present));
+                last_original_present = now;
+            }
         }
 
         bool use_slot(double available)
@@ -205,13 +286,9 @@ namespace reshade::vulkan
     {
         auto state = std::make_unique<resources>(_device, queue, _images.size());
         state->refresh = refresh_rate(_window);
-        if (!state->refresh)
-            return false;
-
+        state->canvas = canvas_geometry(_window, _extent);
         state->timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
             TIMER_MODIFY_STATE | SYNCHRONIZE);
-        if (!state->timer)
-            return false;
 
         const auto &vk = _device->_dispatch_table;
         const VkDevice device = _device->_orig;
@@ -244,6 +321,17 @@ namespace reshade::vulkan
             if (vk.CreateSemaphore(device, &semaphore, nullptr, &ready) != VK_SUCCESS)
                 return false;
 
+        const uint32_t bits = queue->timestamp_valid_bits();
+        state->timestamp_frequency = queue->get_timestamp_frequency();
+        if (bits && state->timestamp_frequency) {
+            state->timestamp_mask = bits >= 64 ? UINT64_MAX : (uint64_t{1} << bits) - 1;
+            VkQueryPoolCreateInfo queries { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+            queries.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            queries.queryCount = uint32_t(state->submissions.size()) * 2;
+            if (vk.CreateQueryPool(device, &queries, nullptr, &state->timestamps) != VK_SUCCESS)
+                state->timestamps = VK_NULL_HANDLE;
+        }
+
         VkPhysicalDeviceMemoryProperties memory{};
         vk.GetPhysicalDeviceMemoryProperties(_device->_physical_device, &memory);
         VkFormatProperties luma_properties{};
@@ -264,8 +352,12 @@ namespace reshade::vulkan
 
     void apology_frame_generation::report_original(VkResult result)
     {
-        if (present_succeeded(result))
-            session()->add_original();
+        auto *const control = session();
+        if (control->enabled() && present_succeeded(result)) {
+            control->add_original();
+            if (_resources)
+                _resources->record_present(control, true);
+        }
     }
 
     bool apology_frame_generation::present(command_queue_impl *queue, const VkPresentInfoKHR &info,
@@ -275,8 +367,11 @@ namespace reshade::vulkan
         const auto pause = [&](apology_fg::status status) {
             _last_present = 0;
             _has_history = false;
-            if (_resources)
+            if (_resources) {
                 _resources->reset_pacing();
+                _resources->last_actual_present = 0;
+                _resources->last_original_present = 0;
+            }
             control->set_status(status);
             return false;
         };
@@ -301,6 +396,8 @@ namespace reshade::vulkan
             }
             return pause(apology_fg::status::unsupported_queue);
         }
+        if (info.waitSemaphoreCount > resources::max_input_waits)
+            return pause(apology_fg::status::unsupported_present);
         if (const auto *entry = unsupported_present(info)) {
             if (!_reported_unsupported) {
                 _reported_unsupported = true;
@@ -319,39 +416,78 @@ namespace reshade::vulkan
         }
 
         auto &state = *_resources;
-        if (state.mode != selected) {
+        const bool smooth = selected == apology_fg::mode::smooth;
+        const bool low_latency = selected == apology_fg::mode::low_latency;
+        const bool unlimited = selected == apology_fg::mode::unlimited;
+        const auto display_period = state.refresh ? frequency() / state.refresh : 0;
+        const auto requested = (std::min)(control->source_limit(), DWORD{2000});
+        // Only one optional pacing gate. The stock engine can still limit at a lower rate.
+        const uint32_t source_rate = smooth && state.refresh ?
+            (requested ? (std::min)(requested, DWORD(state.refresh / 2)) : state.refresh / 2) : requested;
+        if (state.mode != selected || state.active_source_rate != source_rate) {
             state.mode = selected;
+            state.active_source_rate = source_rate;
             pause(apology_fg::status::waiting);
         }
-        const auto display_period = frequency() / state.refresh;
-        const bool double_rate = selected == apology_fg::mode::double_rate;
+        if ((!unlimited && !display_period) || ((source_rate || smooth) && !state.timer))
+            return pause(apology_fg::status::initialization_failed);
+
         const auto arrival = counter();
-        const auto now = double_rate ? state.pace_source(arrival, display_period) : arrival;
+        const auto cap_period = smooth && state.refresh % 2 == 0 && source_rate == state.refresh / 2 ?
+            2 * display_period : (source_rate ? frequency() / source_rate : 0);
+        const auto now = cap_period ? state.pace_source(arrival, cap_period) : arrival;
         const auto elapsed = _last_present ? now - _last_present : 0;
         _last_present = now;
-        if (elapsed <= 0 || elapsed > frequency() / 20) {
+        if (elapsed <= 0 || elapsed > frequency() / 4) {
             if (elapsed != 0)
                 state.reset_pacing();
             _has_history = false;
             control->set_status(apology_fg::status::waiting);
             return false;
         }
-        const double available = double_rate ? 1.0 : state.available_slots(elapsed, display_period);
+        // Auto does not sleep between the presents. Its arrival estimate is not
+        // lengthened by an artificial hold used to pace Smooth.
+        state.observe_source(elapsed);
+        const double available = unlimited ? 1.0 : state.available_slots(display_period);
         if (available == 0) {
             state.spare_slots = 0;
             _has_history = false;
+            control->add_policy();
             control->set_status(apology_fg::status::native_at_refresh);
             return false;
         }
-        const bool wants_extra = _has_history && state.use_slot(available);
+        bool wants_extra = _has_history && state.use_slot(available);
+        if (_has_history && !wants_extra)
+            control->add_policy();
+
+        if (state.pending_synthetic >= 0 && !state.ready(size_t(state.pending_synthetic), control) && wants_extra) {
+            // Real frames never wait for a previous synthetic submission.
+            control->add_busy();
+            control->set_status(apology_fg::status::queue_busy);
+            wants_extra = false;
+        }
+        if (wants_extra && !smooth && state.gpu_estimate_us > 0 &&
+            now - state.last_gpu_sample < frequency() / 2) {
+            const auto budget = low_latency ?
+                (std::min)(state.source_interval * 0.55, display_period * 0.55) :
+                state.source_interval * (unlimited ? 0.95 : 0.85);
+            if (state.gpu_estimate_us + ticks_to_us(counter() - now) > ticks_to_us(int64_t(budget))) {
+                control->add_deadline();
+                control->set_status(apology_fg::status::deadline);
+                wants_extra = false;
+            }
+        }
 
         const auto &vk = _device->_dispatch_table;
         const VkDevice device = _device->_orig;
         const auto queue_handle = reinterpret_cast<VkQueue>(queue->get_native());
-        auto &submission = state.submissions[state.next_submission];
-        if (submission.in_flight && vk.GetFenceStatus(device, submission.fence) != VK_SUCCESS) {
-            if (wants_extra)
+        const size_t slot_index = state.next_submission;
+        auto &submission = state.submissions[slot_index];
+        if (!state.ready(slot_index, control)) {
+            if (wants_extra) {
                 control->add_busy();
+                control->set_status(apology_fg::status::queue_busy);
+            }
             _has_history = false;
             return false;
         }
@@ -374,25 +510,34 @@ namespace reshade::vulkan
             control->set_status(apology_fg::status::waiting_image);
         }
         const uint32_t source_index = *info.pImageIndices;
+        const bool timed = generated && state.timestamps != VK_NULL_HANDLE;
+        const uint32_t query = uint32_t(slot_index * 2);
+        if (timed) {
+            vk.CmdResetQueryPool(submission.command, state.timestamps, query, 2);
+            vk.CmdWriteTimestamp(submission.command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, state.timestamps, query);
+        }
+        const float radius = float((std::clamp)(control->crosshair_radius(), DWORD{12}, DWORD{128}));
+        const float reticle[6] { state.canvas[0], state.canvas[1],
+            (std::max)(radius * state.canvas[2], 2.f), (std::max)(radius * state.canvas[3], 2.f), .45f, 0.f };
         apology_ghostframe_record(state.core, submission.command, _images[source_index],
-            generated ? _images[generated_index] : VK_NULL_HANDLE,
-            generated ? control->crosshair_radius() : 0);
+            generated ? _images[generated_index] : VK_NULL_HANDLE, reticle);
+        if (timed)
+            vk.CmdWriteTimestamp(submission.command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, state.timestamps, query + 1);
 
         auto submit_result = vk.EndCommandBuffer(submission.command);
         if (submit_result == VK_SUCCESS) {
-            state.waits.clear();
-            if (info.waitSemaphoreCount)
-                state.waits.assign(info.pWaitSemaphores, info.pWaitSemaphores + info.waitSemaphoreCount);
+            auto wait_count = info.waitSemaphoreCount;
+            if (wait_count)
+                std::copy_n(info.pWaitSemaphores, wait_count, state.waits.data());
             if (generated)
-                state.waits.push_back(submission.acquired);
-            state.stages.assign(state.waits.size(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+                state.waits[wait_count++] = submission.acquired;
 
             // Each signal belongs to its swapchain image. Its next acquisition
             // establishes that the presentation engine consumed the previous one.
             const VkSemaphore signals[] = { state.present_ready[source_index],
                 generated ? state.present_ready[generated_index] : VK_NULL_HANDLE };
             VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
-            submit.waitSemaphoreCount = static_cast<uint32_t>(state.waits.size());
+            submit.waitSemaphoreCount = wait_count;
             submit.pWaitSemaphores = state.waits.data();
             submit.pWaitDstStageMask = state.stages.data();
             submit.commandBufferCount = 1;
@@ -403,6 +548,7 @@ namespace reshade::vulkan
         }
         if (submit_result != VK_SUCCESS) {
             _failed = true;
+            if (generated) control->add_rejected();
             log::message(log::level::warning, "Apology Frame Generation: submit failed (%d).", static_cast<int>(submit_result));
             // An extra acquired image has to be retired with its swapchain after a submit error.
             if (generated) {
@@ -415,8 +561,11 @@ namespace reshade::vulkan
         }
         state.submitted = true;
         submission.in_flight = true;
-        state.next_submission = (state.next_submission + 1) % state.submissions.size();
-        apology_ghostframe_commit(state.core);
+        submission.timed = timed;
+        if (generated)
+            state.pending_synthetic = static_cast<int>(slot_index);
+        state.next_submission = (slot_index + 1) % state.submissions.size();
+        apology_ghostframe_commit(state.core, generated);
 
         bool pair_accepted = false;
         if (generated) {
@@ -428,8 +577,13 @@ namespace reshade::vulkan
             extra.pImageIndices = &generated_index;
             const auto extra_started = counter();
             pair_accepted = present_succeeded(vk.QueuePresentKHR(queue_handle, &extra));
-            if (pair_accepted && _mode == VK_PRESENT_MODE_IMMEDIATE_KHR)
-                state.wait_until(extra_started + display_period);
+            if (pair_accepted) {
+                state.record_present(control, false);
+                if (smooth && _mode == VK_PRESENT_MODE_IMMEDIATE_KHR)
+                    state.wait_until(extra_started + display_period);
+            } else {
+                control->add_rejected();
+            }
         }
 
         VkPresentInfoKHR original = info;

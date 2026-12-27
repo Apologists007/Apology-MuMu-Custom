@@ -14,7 +14,7 @@ fn with_lum(src: &str, hw: bool, size: &str) -> String {
 
 fn compile(name: &str, src: &str, out: &PathBuf) {
     let module = naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(src)));
-    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default())
+    let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default() | naga::valid::Capabilities::IMMEDIATES)
         .validate(&module)
         .unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let mut opts = naga::back::spv::Options::default();

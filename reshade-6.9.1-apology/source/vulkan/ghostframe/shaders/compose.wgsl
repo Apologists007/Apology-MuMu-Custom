@@ -23,6 +23,15 @@ struct Params {
 @group(0) @binding(8) var lsmp: sampler;
 
 
+// Apology preserves a small HUD core before feathering back to interpolation.
+struct ReticleMask {
+    centre: vec2f,
+    radius: vec2f,
+    feather: f32,
+}
+
+var<immediate> reticle: ReticleMask;
+
 fn vec_at(g: vec2i) -> vec2f {
     return textureLoad(field, clamp(g, vec2i(0), P.grid - 1), 0).rg * P.vscale;
 }
@@ -84,6 +93,13 @@ fn compose(@builtin(global_invocation_id) id: vec3u) {
     let inv = 1.0 / vec2f(P.size);
     let a = textureSampleLevel(ca, smp, (p - P.t * v) * inv, 0.0);
     let b = textureSampleLevel(cb, smp, (p + (1.0 - P.t) * v) * inv, 0.0);
-    let c = mix(a.rgb, b.rgb, P.t);
+    var c = mix(a.rgb, b.rgb, P.t);
+    let delta = abs(p - reticle.centre) / reticle.radius;
+    if (max(delta.x, delta.y) < 1.0 + reticle.feather) {
+        let weight = 1.0 - smoothstep(1.0, 1.0 + reticle.feather, length(delta));
+        if (weight > 0.0) {
+            c = mix(c, textureLoad(cb, vec2i(id.xy), 0).rgb, weight);
+        }
+    }
     textureStore(dst, vec2i(id.xy), select(vec4f(c, 1.0), vec4f(c.bgr, 1.0), P.swap_rb > 0.5));
 }

@@ -41,6 +41,7 @@ namespace reshade::vulkan
 		mutable std::recursive_mutex _mutex;
 #if APOLOGY_FRAME_GENERATION
 		uint32_t family_index() const { return _family_index; }
+		uint32_t timestamp_valid_bits() const { return _queue_family_props.timestampValidBits; }
 #endif
 
 	protected:
