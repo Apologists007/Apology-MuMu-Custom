@@ -49,6 +49,9 @@ $paths = @{
     Capture = @("$root\build\capture\ApologyCapture.exe", (Join-Path $ClientRoot 'generic\ApologyCapture.exe'))
     ReShade = @("$root\reshade-6.9.1-apology\.build\ReShade64.dll", (Join-Path $ReShadeRoot 'ReShade64.dll'))
 }
+if (Test-Path -LiteralPath (Join-Path $ClientRoot 'Apology.update.lock')) {
+    throw 'This installation uses signed releases. Use release/Deploy-Release.ps1 or restore the pre-launcher installation first.'
+}
 $files = foreach ($name in ($Component | Select-Object -Unique)) {
     if (!$paths.ContainsKey($name)) { throw "Unknown deployment component: $name" }
     $source, $target = $paths[$name]
