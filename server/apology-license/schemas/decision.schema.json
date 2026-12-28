@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "aud": {
+      "enum": [
+        "apology.license.prod",
+        "apology.license.staging",
+        "apology.license.test"
+      ]
+    },
+    "decision": {
+      "enum": [
+        "allow",
+        "deny"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "enum": [
+            "LICENSE_REVOKED",
+            "LICENSE_EXPIRED",
+            "CUSTOMER_DISABLED",
+            "ACTIVATION_RESET",
+            "UPDATE_REQUIRED"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "product": {
+      "enum": [
+        "apology.windows",
+        "apology.training.android"
+      ]
+    },
+    "challenge_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "license_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "activation_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "device_thumbprint": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "provider": {
+      "enum": [
+        "windows_tpm",
+        "windows_software",
+        "android_keystore",
+        "android_software"
+      ]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "issued_at": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+    },
+    "refresh_after": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+    },
+    "offline_until": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+    },
+    "license_expires_at": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4102444800
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "min_build": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_.]{0,63}$"
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "keyset_generation": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    }
+  },
+  "required": [
+    "v",
+    "aud",
+    "decision",
+    "reason",
+    "product",
+    "challenge_id",
+    "license_id",
+    "activation_id",
+    "device_thumbprint",
+    "provider",
+    "seq",
+    "epoch",
+    "issued_at",
+    "refresh_after",
+    "offline_until",
+    "license_expires_at",
+    "min_build",
+    "features",
+    "keyset_generation"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decision": {
+            "const": "allow"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "reason": {
+            "type": "null"
+          },
+          "features": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "features": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

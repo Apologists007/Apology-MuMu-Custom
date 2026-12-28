@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "aud": {
+      "enum": [
+        "apology.license.prod",
+        "apology.license.staging",
+        "apology.license.test"
+      ]
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "iat": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+    },
+    "exp": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4102444800
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kid": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,32}$"
+          },
+          "public_key": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "not_before": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4102444800
+          },
+          "not_after": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4102444800
+          }
+        },
+        "required": [
+          "kid",
+          "public_key",
+          "not_before",
+          "not_after"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 16
+    },
+    "revoked_kids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,32}$"
+      },
+      "minItems": 0,
+      "maxItems": 256,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "v",
+    "aud",
+    "generation",
+    "iat",
+    "exp",
+    "keys",
+    "revoked_kids"
+  ]
+}
