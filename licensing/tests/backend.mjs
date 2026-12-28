@@ -40,14 +40,17 @@ function remoteBackend(publicFile) {
     host.startsWith('apology-license-' + environment + '.') && origin === config.license_origin);
   const adminOrigin = origin.replace('apology-license-', 'apology-admin-');
   const sessionVariable = environment === 'prod' ? 'APOLOGY_PRODUCTION_ACCESS_COOKIE' : 'APOLOGY_STAGING_ACCESS_COOKIE';
+  const cliToken = environment === 'prod' ? process.env.APOLOGY_PRODUCTION_ACCESS_TOKEN : undefined;
   const session = process.env[sessionVariable];
-  assert.ok(session, 'Provide an authorized Cloudflare Access session via ' + sessionVariable);
+  assert.ok(cliToken || session, 'Provide an authorized Cloudflare Access session via ' + sessionVariable);
   delete process.env[sessionVariable];
+  delete process.env.APOLOGY_PRODUCTION_ACCESS_TOKEN;
+  const authentication = cliToken ? { 'cf-access-token': cliToken } : { Cookie: 'CF_Authorization=' + session };
   return {
     config, origin, adminOrigin,
     adminFetch: (url, options) => fetch(url, {
       ...options, redirect: 'manual', signal: AbortSignal.timeout(15000),
-      headers: { ...options.headers, Cookie: `CF_Authorization=${session}` },
+      headers: { ...options.headers, ...authentication },
     }),
     close: async () => {},
   };
@@ -128,7 +131,7 @@ const check = async (action, status, code, options = {}) => {
   return reply;
 };
 
-let license, customer;
+let license, customer, owner;
 try {
   if (remote) {
     const keyset = await fetch(`${backend.origin}/v1/keyset`, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
@@ -146,12 +149,25 @@ try {
     const panel = await backend.adminFetch(backend.adminOrigin + '/', { method: 'GET' });
     assert.equal(panel.status, 200, 'Panel available after Access login');
     pass('public keyset and Access gate on the panel, assets and API');
+    if (environment === 'prod') {
+      const identity = await backend.adminFetch(backend.adminOrigin + '/whoami', { method: 'GET' });
+      assert.equal(identity.status, 200, 'Worker accepts the production Access identity');
+      const { iss, sub } = await identity.json();
+      assert.ok(iss && sub, 'Access attributes missing');
+      owner = iss + '|' + sub;
+      const withoutCsrf = await backend.adminFetch(backend.adminOrigin + '/admin/v1/customers', { method: 'POST' });
+      assert.equal(withoutCsrf.status, 403, 'Owner requests without CSRF must be blocked');
+      assert.equal((await withoutCsrf.json()).error.code, 'ADMIN_FORBIDDEN');
+      pass('production Access identity and authenticated CSRF rejection');
+    }
   }
   const { items } = await admin('/policies');
   const build = Math.max(100, items.find(item => item.product === windows).min_build);
   assert.ok((await standProcess.command({ ...backend.config, build })).ready);
   const reason = 'Windows backend interoperability test';
-  customer = await admin('/customers', 'POST', { reference: `windows-lab-${randomUUID()}`, email: null, reason }, 201);
+  const reference = 'windows-lab-' + randomUUID();
+  customer = await admin('/customers', 'POST', { reference, email: null, reason }, 201);
+  if (environment === 'prod') pass('created isolated test customer ' + reference);
   const issued = await admin('/licenses', 'POST', { customer_id: customer.id,
     grants: [{ product: windows, ...grant }], reason }, 201);
   license = issued.license;
@@ -165,9 +181,20 @@ try {
   await check('check', featureMissing, null, { capture: true });
   pass('refresh and offline DPAPI reopen, including unlicensed feature');
 
-  const changeGrant = state => admin(`/licenses/${license.id}/grants/${windows}`, 'PATCH', {
-    ...grant, state, expected_revision: license.revision, reason,
+  const changeGrant = (state, updates = {}) => admin(`/licenses/${license.id}/grants/${windows}`, 'PATCH', {
+    ...grant, ...updates, state, expected_revision: license.revision, reason,
   });
+  if (environment === 'prod') {
+    const expiresAt = grant.expires_at + 900;
+    license = await changeGrant('active', { expires_at: expiresAt, features: ['win.core', 'win.capture'] });
+    const updated = license.grants.find(item => item.product === windows);
+    assert.equal(updated.expires_at, expiresAt);
+    assert.ok(updated.features.includes('win.capture'));
+    await check('refresh', allowed);
+    await check('check', allowed, null, { capture: true });
+    grant.expires_at = expiresAt;
+    pass('temporary license renewed and added right confirmed by a signed refresh');
+  }
   license = await changeGrant('revoked');
   await check('check', allowed);
   await check('refresh', denied, 'LICENSE_REVOKED');
@@ -183,6 +210,10 @@ try {
   if (softwareKey) assert.equal(previous.provider, 'windows_software');
   pass(`backend recorded device provider ${previous.provider}`);
   await admin(`/activations/${previous.id}/reset`, 'POST', { expected_revision: previous.revision, reason });
+  if (environment === 'prod') {
+    const { items } = await admin('/audit?scope_id=' + previous.id);
+    assert.ok(items.some(item => item.action === 'activation.reset' && item.actor === owner));
+  }
   await check('refresh', denied, 'ACTIVATION_RESET');
   await check('check', denied, 'ACTIVATION_RESET');
   await check('activate', serverError, 'ACTIVATION_RETIRED', activation);
@@ -197,10 +228,16 @@ try {
 } finally {
   try {
     if (environment === 'prod' && license) {
-      await admin('/licenses/' + license.id + '/grants/' + windows, 'PATCH', {
-        ...grant, state: 'revoked', expected_revision: license.revision, reason: 'Close production interoperability test',
+      const current = await admin('/licenses/' + license.id);
+      const revoked = await admin('/licenses/' + license.id + '/grants/' + windows, 'PATCH', {
+        ...grant, state: 'revoked', expected_revision: current.revision, reason: 'Close production interoperability test',
       });
-      pass('production test grant revoked');
+      assert.equal(revoked.grants.find(item => item.product === windows).effective_state, 'revoked');
+      const { items } = await admin('/audit?scope_id=' + license.id);
+      assert.ok(items.some(item => item.action === 'license.create' && item.actor === owner));
+      assert.ok(items.some(item => item.action === 'grant.update' && item.actor === owner &&
+        item.reason === 'Close production interoperability test'));
+      pass('production test grant revoked and owner audit entries confirmed');
     }
   } finally {
     try {
