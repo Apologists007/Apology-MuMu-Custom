@@ -437,9 +437,15 @@ public:
                                       L"Accept: application/json\r\nContent-Type: application/json\r\n";
         const auto length = static_cast<DWORD>(body.size());
         const auto start = GetTickCount64();
+        const auto transport_failure = [](DWORD error) {
+            Response response;
+            response.timed_out = error == ERROR_WINHTTP_TIMEOUT;
+            return response;
+        };
         if (!WinHttpSendRequest(request.value, headers, static_cast<DWORD>(-1),
                                 length ? const_cast<char*>(body.data()) : WINHTTP_NO_REQUEST_DATA,
-                                length, length, 0) || !WinHttpReceiveResponse(request.value, nullptr)) return {};
+                                length, length, 0) || !WinHttpReceiveResponse(request.value, nullptr))
+            return transport_failure(GetLastError());
 
         DWORD status = 0, size = sizeof(status);
         if (!WinHttpQueryHeaders(request.value, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -453,7 +459,7 @@ public:
             if (!WinHttpReadData(request.value, block, sizeof(block), &count)) {
                 // The POST may have committed even if its body was lost.
                 if (status == 429 || status == 503) break;
-                return {};
+                return transport_failure(GetLastError());
             }
             if (count == 0) return response;
             if (response.body.size() + count > limit) {
@@ -464,7 +470,7 @@ public:
             response.body.append(block, count);
         }
         response.body.clear();
-        return (status == 429 || status == 503) ? response : Response{};
+        return (status == 429 || status == 503) ? response : transport_failure(ERROR_WINHTTP_TIMEOUT);
     }
 
 private:

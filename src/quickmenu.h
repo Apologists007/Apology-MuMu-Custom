@@ -6,6 +6,8 @@
 #include <QDoubleSpinBox>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
+#include <QMetaMethod>
+#include <QMessageBox>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStyleOptionButton>
@@ -18,6 +20,22 @@
 #include "input_response.h"
 #include "capture.h"
 #include "sounds.h"
+
+namespace apology_training {
+
+inline QMetaMethod launchMethod(QWidget *home) {
+    if (!home || home->objectName() != "XantaresHome" || !home->inherits("bs::ui::HomeView"))
+        return {};
+    const auto *meta = home->metaObject();
+    const int index = meta->indexOfSignal("launchRequested(QString)");
+    return index >= 0 ? meta->method(index) : QMetaMethod{};
+}
+
+inline bool requestLaunch(QWidget *home, const QMetaMethod &method) {
+    return method.invoke(home, Qt::DirectConnection, Q_ARG(QString, QStringLiteral("com.apology.training")));
+}
+
+} // namespace apology_training
 
 class RenderFpsCheckBox final : public QCheckBox {
 public:
@@ -66,7 +84,8 @@ public:
                        std::function<QWidget *(QWidget *)> performancePane={},
                        input_response::Controller *response=nullptr,
                        std::function<QWidget *(QWidget *)> capturePane={},
-                       std::function<QWidget *(QWidget *)> soundsPane={})
+                       std::function<QWidget *(QWidget *)> soundsPane={},
+                       std::function<void()> launchTraining={})
         : QWidget(parent,Qt::Tool|Qt::FramelessWindowHint), applySensitivity(std::move(apply)) {
         setObjectName("ApologyQuickSettings");
         setWindowTitle(QStringLiteral("Быстрые настройки · Apology"));
@@ -269,6 +288,18 @@ public:
                 [slot,body,index,create=std::move(soundsPane)](int selected) {
                     if (selected==index && body->count()==0) body->addWidget(create(slot));
                 });
+        }
+        if (launchTraining) {
+            auto *training = new QWidget(tabs);
+            auto *layout = new QVBoxLayout(training);
+            auto *launch = new QPushButton(QStringLiteral("Открыть Apology Training"), training);
+            launch->setObjectName("QuickLaunchTraining");
+            launch->setAutoDefault(false);
+            launch->setProperty("accent", true);
+            connect(launch, &QPushButton::clicked, training, std::move(launchTraining));
+            layout->addWidget(launch, 0, Qt::AlignLeft);
+            layout->addStretch();
+            tabs->addTab(training, QStringLiteral("Тренировки"));
         }
         connect(tabs,&QTabWidget::currentChanged,this,[open=std::move(openCrosshair)](int index) {
             if (index==1) open();
@@ -796,6 +827,18 @@ private:
         reinterpret_cast<BuildSettings>(client+0xd7fe0)(overlay);
         return overlay->findChild<QWidget *>("CrosshairPage");
     }
+    void launchTraining() {
+        if (!coreLicensed || !main) return;
+        const QPointer<QWidget> home(main->findChild<QWidget *>("XantaresHome"));
+        const auto method = apology_training::launchMethod(home);
+        if (method.isValid()) {
+            close(false);
+            if (home && apology_training::requestLaunch(home,method)) return;
+        }
+        QMessageBox::warning(panel ? panel.data() : main.data(), QStringLiteral("Тренировки"),
+            QStringLiteral("Штатный запуск приложений XANTARES недоступен."));
+    }
+
     void toggle() {
         if (panel) {close(); return;}
         if (!coreLicensed || closing || !gameSelected() || !main->isVisible() || main->isMinimized() ||
@@ -850,7 +893,7 @@ private:
                 return static_cast<QWidget *>(new apology_sounds::Pane(parent,sounds,[this](bool modal) {
                     binding=modal; updateRegistration();
                 }));
-            });
+            },[this] { launchTraining(); });
         position();
         panel->setCursor(Qt::ArrowCursor);
         panel->show();
@@ -972,7 +1015,7 @@ private:
         nativeStack=nullptr;
         nativeSelectedPage=nullptr;
     }
-    void close() {
+    void close(bool restoreClip=true) {
         if (!panel || closing) return;
         closing=true;
         sounds.stopPreview();
@@ -994,7 +1037,7 @@ private:
             if (IsWindow(savedNativeFocus) &&
                 IsChild(reinterpret_cast<HWND>(main->effectiveWinId()),savedNativeFocus))
                 SetFocus(savedNativeFocus);
-            if (savedClipValid && gameSelected() && foregroundClient() && main->frameGeometry()==savedWindow)
+            if (restoreClip && savedClipValid && gameSelected() && foregroundClient() && main->frameGeometry()==savedWindow)
                 ClipCursor(&savedClip);
         }
         savedFocus=nullptr;

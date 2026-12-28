@@ -15,6 +15,11 @@ $env:QT_PLUGIN_PATH = Join-Path $env:APOLOGY_QT_ROOT 'plugins'
 Push-Location $out
 try {
     $inputs = @($test)
+    if ($TestName -eq 'training-launch-smoke') {
+        & moc.exe $test -o (Join-Path $out 'training-launch-smoke.moc')
+        if ($LASTEXITCODE) { throw "moc failed: $TestName" }
+        $inputs += (Join-Path $out 'qrc_apology.cpp')
+    }
     if ($TestName -in @('sounds-smoke','gothic-ui-smoke','wallpaper-smoke')) { $inputs += (Join-Path $out "qrc_apology.cpp") }
     & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /DUNICODE /D_UNICODE "/Fe:$TestName.exe" $inputs Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib advapi32.lib pdh.lib dxgi.lib shell32.lib ole32.lib /link /INCREMENTAL:NO
     if ($LASTEXITCODE) { throw "Test compilation failed: $TestName" }

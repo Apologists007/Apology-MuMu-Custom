@@ -1,6 +1,7 @@
 #include "apology_rights.hpp"
 #include <apology/rights.hpp>
 #include <apology/staging.hpp>
+#include <Windows.h>
 #include <filesystem>
 #include <process.h>
 #include <string_view>
@@ -12,15 +13,12 @@ namespace {
 ::apology::licensing::Rights rights;
 std::atomic<bool> started{false};
 
-unsigned __stdcall check_local_rights(void *module)
+unsigned __stdcall check_online_rights(void *module)
 {
     using namespace ::apology::licensing;
     try {
-        const Client client(staging_config(false));
-        for (;;) {
-            rights.publish(client.check_features());
-            Sleep(10000);
-        }
+        const Client client(staging_config(true));
+        rights.publish(client.refresh_for_launch().get());
     } catch (...) {
         rights.publish(Result(Status::storage_error));
     }
@@ -41,11 +39,11 @@ void start() noexcept
     // Keep the module resident for this renderer process while the worker is alive.
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-            reinterpret_cast<LPCWSTR>(&check_local_rights), &module)) {
+            reinterpret_cast<LPCWSTR>(&check_online_rights), &module)) {
         started.store(false);
         return;
     }
-    const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, check_local_rights, module, 0, nullptr));
+    const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, check_online_rights, module, 0, nullptr));
     if (thread) {
         CloseHandle(thread);
     } else {

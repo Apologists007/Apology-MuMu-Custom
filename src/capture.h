@@ -121,7 +121,7 @@ public:
         process.setArguments({QString::number(quintptr(root),16),QString::number(quintptr(canvas),16),
             QString::number(GetCurrentProcessId()),eventName,QString::number(fps),QString::number(resolution),
             QString::number(bitrate),audio ? "1" : "0",QDir::toNativeSeparators(output)});
-        watchdog.start(15000);
+        watchdog.start(45000);
         process.start();
         refresh();
         return true;
@@ -279,7 +279,7 @@ private:
         case 9: return tr("Запись остановлена до первого кадра.");
         case 10: return tr("Игровая область изменилась до первого кадра.");
         case 11: return tr("Кодировщик прервал запись.");
-        case 13: return tr("Доступ к записи не подтверждён. Проверьте лицензию Apology.");
+        case 13: return tr("Доступ к записи не подтверждён. Проверьте интернет и лицензию Apology, затем повторите запуск записи.");
         case 12: return tr("Не удалось завершить MP4. Проверьте папку записей.");
         default: return tr("Не удалось запустить запись.");
         }

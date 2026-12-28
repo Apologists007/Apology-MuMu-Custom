@@ -145,13 +145,12 @@ public:
                 connect(button,&QPushButton::clicked,this,[this,button] { license.show(button->window()); });
             });
         }
-        if (widget->objectName()=="XantaresTabs" && !offered) {
-            offered=true;
+        if ((widget->objectName()=="XantaresTabs" || widget->objectName()=="XantaresTitleBar") && !offered) {
             const QPointer<QWidget> owner(widget->window());
-            QTimer::singleShot(1500,this,[this,owner] {
-                if (owner && owner->isVisible() && !license.allows(ApologyLicense::Feature::core) &&
-                    !QApplication::activeModalWidget())
-                    license.show(owner);
+            QTimer::singleShot(0,this,[this,owner] {
+                if (offered || !owner || !owner->isVisible()) return;
+                offered=true;
+                if (!license.allows(ApologyLicense::Feature::core)) license.show(owner,true);
             });
         }
         return false;

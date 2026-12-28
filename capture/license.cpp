@@ -1,11 +1,14 @@
+#include <apology/rights.hpp>
 #include <apology/staging.hpp>
 
 extern "C" int apology_capture_authorized() noexcept
 {
     using namespace apology::licensing;
     try {
-        const Client client(staging_config(false));
-        return client.check(Feature::capture).status == Status::allowed;
+        const Client client(staging_config(true));
+        Rights rights;
+        rights.publish(client.refresh_for_launch().get());
+        return rights.allows(Feature::capture);
     } catch (...) {
         return 0;
     }

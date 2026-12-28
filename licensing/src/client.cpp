@@ -3,6 +3,7 @@
 #include <sodium.h>
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <mutex>
 #include <thread>
 
@@ -14,6 +15,13 @@ constexpr Time ms = 1000;
 constexpr Time time_ceiling = max_time * ms;
 constexpr Time renewal_window = ttl;
 constexpr Time keyset_poll_interval = 300;
+using ExchangeClock = std::chrono::steady_clock;
+constexpr auto exchange_timeout = std::chrono::seconds(25);
+
+Result timeout_result()
+{
+    return Result(Status::unavailable, "NETWORK_TIMEOUT");
+}
 
 struct KeysetNeeded : Fault {
     using Fault::Fault;
@@ -134,7 +142,16 @@ Result decision_result(const Decision& d, Time build)
     Result result(d.reason.empty() ? Status::allowed : Status::denied, d.reason);
     result.activation_id = d.activation;
     result.min_build = static_cast<std::uint32_t>(d.min_build);
+    result.checked_at = d.issued;
+    result.license_expires_at = d.license_end;
     if (d.reason.empty() && build < d.min_build) result.status = Status::update_required;
+    if (result.status == Status::allowed) {
+        for (const auto item : {Feature::core, Feature::capture, Feature::performance, Feature::sounds,
+                               Feature::reshade_extras, Feature::frame_generation, Feature::training_desktop}) {
+            if (std::binary_search(d.features.begin(), d.features.end(), feature_code(item)))
+                result.features |= feature_bit(item);
+        }
+    }
     return result;
 }
 
@@ -164,6 +181,7 @@ std::optional<std::uint32_t> retry_header(const std::string& header)
 
 Result http_failure(const Response& response, std::size_t limit)
 {
+    if (response.timed_out) return timeout_result();
     Result result(Status::unavailable);
     const bool throttled = response.status == 429 || response.status == 503;
     const auto header_delay = throttled ? retry_header(response.retry_after) : std::nullopt;
@@ -320,18 +338,13 @@ struct Client::Impl {
         auto result = decision_result(d, config.build);
         if (result.status != Status::allowed) return result;
         if (time->time < d.issued * ms || time->time >= d.offline * ms) result.status = Status::expired;
-        if (result.status != Status::allowed) return result;
-        if (feature && !std::binary_search(d.features.begin(), d.features.end(), feature_code(*feature))) {
-            result.status = Status::feature_missing;
+        else if (feature && !(result.features & feature_bit(*feature))) result.status = Status::feature_missing;
+        if (result.status != Status::allowed) {
+            result.features = 0;
             return result;
         }
 
         device.prove_locally();
-        for (const auto item : {Feature::core, Feature::capture, Feature::performance, Feature::sounds,
-                                Feature::reshade_extras, Feature::frame_generation, Feature::training_desktop}) {
-            if (std::binary_search(d.features.begin(), d.features.end(), feature_code(item)))
-                result.features |= feature_bit(item);
-        }
         result.valid_until_tick = sample.monotonic_ms + d.offline * ms - time->time;
         return result;
     }
@@ -374,7 +387,7 @@ struct Client::Impl {
     }
 
     Result commit(const Challenge& c, Time received, const Device& device, const std::string& jws,
-                  Time generation, const Keyset* remote)
+                  Time generation, const Keyset* remote, ExchangeClock::time_point deadline)
     {
         FileLock lock(store.checkpoint_path() / L"state.lock");
         auto record = store.read();
@@ -419,16 +432,25 @@ struct Client::Impl {
         remember(state, d, jws);
         // A verified fresh exchange corrects an inaccurate local wall clock. The
         // signed-time high-water and all signed deadlines remain in force.
-        set_clock(state, current, {state["server_time"].get<Time>() * ms + current.monotonic_ms - received,
-                                   current.unix_ms});
+        const auto effective = state["server_time"].get<Time>() * ms + current.monotonic_ms - received;
+        set_clock(state, current, {effective, current.unix_ms});
+        if (ExchangeClock::now() >= deadline) return timeout_result();
         state["retry"] = nullptr;
         store.write(state);
         recovery_retry = Json();
-        return decision_result(d, config.build);
+        if (ExchangeClock::now() >= deadline) return timeout_result();
+        auto result = decision_result(d, config.build);
+        result.online_verified = true;
+        if (result.status == Status::allowed && effective >= d.offline * ms) {
+            result.status = Status::expired;
+            result.features = 0;
+        }
+        return result;
     }
 
     Result exchange(const Device& device, const std::optional<std::string>& activation,
-                    const std::optional<std::string>& sale_key, std::optional<Keyset> remote)
+                    const std::optional<std::string>& sale_key, std::optional<Keyset> remote,
+                    ExchangeClock::time_point deadline)
     {
         const auto thumbprint = device.thumbprint();
         Json request{{"op", activation ? "refresh" : "activate"}, {"product", product}, {"build", config.build}};
@@ -440,6 +462,7 @@ struct Client::Impl {
         }
         const auto challenge_body = request.dump();
         for (int attempt = 0; attempt < 2; ++attempt) {
+            if (ExchangeClock::now() >= deadline) return timeout_result();
             const auto r = send(Route::challenges, challenge_body, lease_limit);
             if (r.status != 201) return http_failure(r, lease_limit);
             const auto received = now().monotonic_ms;
@@ -449,9 +472,12 @@ struct Client::Impl {
                 const auto ticks = now().monotonic_ms;
                 return ticks >= received && ticks - received < challenge_ttl * ms;
             };
+            if (ExchangeClock::now() >= deadline) return timeout_result();
             if (!fresh()) continue;
             auto response = send(Route::exchanges, body, lease_limit);
-            if (response.status == 0 && fresh()) response = send(Route::exchanges, body, lease_limit);
+            if (response.status == 0 && !response.timed_out && fresh() && ExchangeClock::now() < deadline)
+                response = send(Route::exchanges, body, lease_limit);
+            if (ExchangeClock::now() >= deadline) return timeout_result();
             if (response.status != 200) {
                 auto failure = http_failure(response, lease_limit);
                 if (attempt == 0 && (failure.code == "CHALLENGE_STALE" || failure.code == "CHALLENGE_EXPIRED")) continue;
@@ -463,17 +489,18 @@ struct Client::Impl {
             const auto jws = str(value["decision"]);
             const auto generation = integer(value["keyset_generation"], 1, max_counter);
             try {
-                auto result = commit(c, received, device, jws, generation, remote ? &*remote : nullptr);
+                auto result = commit(c, received, device, jws, generation, remote ? &*remote : nullptr, deadline);
                 result.request_id = response.request_id;
                 return result;
             } catch (const KeysetNeeded&) {
                 if (remote) throw;
             }
+            if (ExchangeClock::now() >= deadline) return timeout_result();
             Result failure(Status::unavailable);
             remote = fetch_keyset(failure);
             if (!remote) return failure;
             publish_keyset(*remote);
-            auto result = commit(c, received, device, jws, generation, &*remote);
+            auto result = commit(c, received, device, jws, generation, &*remote, deadline);
             result.request_id = response.request_id;
             return result;
         }
@@ -500,7 +527,8 @@ struct Client::Impl {
         if (record.consistent) store.write(record.state);
     }
 
-    Result run(const std::optional<std::string>& sale_key, std::optional<std::string> activation, bool automatic)
+    Result run(const std::optional<std::string>& sale_key, std::optional<std::string> activation, bool automatic,
+               ExchangeClock::time_point deadline)
     {
         if (sale_key) {
             require(sale_key->size() == 36 && sale_key->compare(0, 4, "AP1-") == 0, Status::invalid_input);
@@ -588,7 +616,7 @@ struct Client::Impl {
                     }
                 }
             }
-            if (device) result = exchange(*device, activation, sale_key, std::move(remote));
+            if (device) result = exchange(*device, activation, sale_key, std::move(remote), deadline);
         } catch (const Fault& failure) {
             result = Result(failure.status);
         }
@@ -597,17 +625,26 @@ struct Client::Impl {
     }
 
     static std::future<Result> start(std::shared_ptr<Impl> self, std::optional<std::string> key,
-                                     std::optional<std::string> activation, bool automatic)
+                                     std::optional<std::string> activation, bool automatic, bool wait_for_profile = false)
     {
         return std::async(std::launch::async,
-            [self = std::move(self), key = std::move(key), activation = std::move(activation), automatic]() mutable {
+            [self = std::move(self), key = std::move(key), activation = std::move(activation), automatic, wait_for_profile]() mutable {
+                const auto deadline = ExchangeClock::now() + exchange_timeout;
                 Result result(Status::storage_error);
-                try {
-                    result = self->run(key, std::move(activation), automatic);
-                } catch (const Fault& failure) {
-                    result = Result(failure.status);
-                } catch (const std::exception&) {
-                    // Do not propagate diagnostics containing response or storage contents.
+                for (;;) {
+                    try {
+                        result = self->run(key, activation, automatic, deadline);
+                    } catch (const Fault& failure) {
+                        result = Result(failure.status);
+                    } catch (const std::exception&) {
+                        result = Result(Status::storage_error);
+                    }
+                    if (!wait_for_profile || result.status != Status::busy) break;
+                    if (ExchangeClock::now() >= deadline) {
+                        result = timeout_result();
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
                 }
                 if (key) sodium_memzero(key->data(), key->size());
                 return result;
@@ -662,6 +699,11 @@ std::future<Result> Client::activate(std::string license_key) const
 std::future<Result> Client::refresh(std::optional<std::string> activation_id) const
 {
     return Impl::start(impl_, std::nullopt, std::move(activation_id), false);
+}
+
+std::future<Result> Client::refresh_for_launch() const
+{
+    return Impl::start(impl_, std::nullopt, std::nullopt, false, true);
 }
 
 std::future<Result> Client::refresh_if_due() const

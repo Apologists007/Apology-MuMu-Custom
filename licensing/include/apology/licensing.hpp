@@ -35,6 +35,9 @@ struct Result {
     std::uint32_t features = 0;
     std::int64_t valid_until_tick = 0;
     std::string request_id;
+    bool online_verified = false;
+    std::optional<std::int64_t> checked_at;
+    std::optional<std::int64_t> license_expires_at;
 
     explicit Result(Status value, std::string reason = {}) : status(value), code(std::move(reason)) {}
 };
@@ -48,6 +51,7 @@ struct Response {
     std::string request_id;
     std::string retry_after;
     bool rejected = false; // The transport received an oversized or malformed response.
+    bool timed_out = false;
 };
 
 class Transport {
@@ -93,7 +97,9 @@ public:
     // Wait for completion off the UI/render threads. Destruction can wait for the exchange.
     std::future<Result> activate(std::string license_key) const;
     std::future<Result> refresh(std::optional<std::string> activation_id = std::nullopt) const;
-    // Call at startup / in menus. Does not run a timer or daemon.
+    // Mandatory online exchange. Waits briefly if another process is using the profile.
+    std::future<Result> refresh_for_launch() const;
+    // Optional maintenance. Never use a cached result to authorize a launch.
     std::future<Result> refresh_if_due() const;
 
 private:
