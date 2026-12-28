@@ -21,6 +21,7 @@ try {
     $flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', '/Gy', '/Z7',
         '/MT', '/DNDEBUG', '/guard:cf', '/DSODIUM_STATIC', "/I$repo/licensing/include", "/I$out",
         "/external:I$deps", '/external:W0', "/I$sodium/include")
+    if ($env:APOLOGY_NETWORK_RELEASE_PUBLIC) { $flags += '/DAPOLOGY_NETWORK_RELEASE' }
     $compiler = if ($Obfuscator) { $Obfuscator } else { 'cl.exe' }
     $obfuscation = if ($Obfuscator) { Get-ApologyObfuscationFlags }
     & $compiler @flags @obfuscation /c "$PSScriptRoot/launcher.cpp"

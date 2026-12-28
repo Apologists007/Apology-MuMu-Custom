@@ -261,6 +261,40 @@ bool transient(Status status)
 
 } // namespace
 
+namespace {
+class DownloadGrant final : public DownloadAuthorization {
+public:
+    DownloadGrant(Device key, std::string aud, std::string challenge, Time issued, Time tick)
+        : key_(std::move(key)), aud_(std::move(aud)), challenge_(std::move(challenge)), issued_(issued), tick_(tick) {}
+
+    const std::string& challenge_id() const override { return challenge_; }
+
+    std::string session_proof(const std::optional<std::string>& version) const override
+    {
+        require(!version || slug(*version, 48) || (version->size() <= 48 && !version->empty() &&
+            version->find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz.-") == std::string::npos), Status::invalid_input);
+        return key_.proof("APOLOGY-DOWNLOAD-SESSION-V1\n" + aud_ + "\n" + challenge_ + "\n" + version.value_or("-"));
+    }
+
+    DownloadHeaders archive_proof(const std::string& range) const override
+    {
+        require(range.size() <= 32 && range.compare(0, 6, "bytes=") == 0 &&
+            range.find_first_not_of("0123456789-", 6) == std::string::npos, Status::invalid_input);
+        DownloadHeaders headers{new_challenge_id(), std::to_string(server_time()), {}};
+        headers.proof = key_.proof("APOLOGY-DOWNLOAD-GET-V1\n" + aud_ + "\n" + challenge_ + "\n" +
+            headers.request_id + "\n" + headers.timestamp + "\n" + range);
+        return headers;
+    }
+
+    Time server_time() const override { return issued_ + (windows_clock().monotonic_ms - tick_) / ms; }
+
+private:
+    Device key_;
+    std::string aud_, challenge_;
+    Time issued_, tick_;
+};
+}
+
 struct Client::Impl {
     explicit Impl(Config settings)
         : config(std::move(settings)), trust{audience(config.environment), config.root_kid, {}},
@@ -461,7 +495,7 @@ struct Client::Impl {
 
     Result exchange(const Device& device, const std::optional<std::string>& activation,
                     const std::optional<std::string>& sale_key, std::optional<Keyset> remote,
-                    ExchangeClock::time_point deadline)
+                    ExchangeClock::time_point deadline, std::string& verified_challenge)
     {
         const auto thumbprint = device.thumbprint();
         Json request{{"op", activation ? "refresh" : "activate"}, {"product", product}, {"build", config.build}};
@@ -504,6 +538,7 @@ struct Client::Impl {
             try {
                 auto result = commit(c, received, device, jws, generation, remote ? &*remote : nullptr, deadline);
                 result.request_id = response.request_id;
+                verified_challenge = c.id;
                 return result;
             } catch (const KeysetNeeded&) {
                 if (remote) throw;
@@ -515,6 +550,7 @@ struct Client::Impl {
             publish_keyset(*remote);
             auto result = commit(c, received, device, jws, generation, &*remote, deadline);
             result.request_id = response.request_id;
+            verified_challenge = c.id;
             return result;
         }
         return Result(Status::unavailable);
@@ -541,7 +577,7 @@ struct Client::Impl {
     }
 
     Result run(const std::optional<std::string>& sale_key, std::optional<std::string> activation, bool automatic,
-               ExchangeClock::time_point deadline)
+               ExchangeClock::time_point deadline, bool download)
     {
         if (sale_key) {
             require(sale_key->size() == 36 && sale_key->compare(0, 4, "AP1-") == 0, Status::invalid_input);
@@ -629,7 +665,15 @@ struct Client::Impl {
                     }
                 }
             }
-            if (device) result = exchange(*device, activation, sale_key, std::move(remote), deadline);
+            if (device) {
+                std::string verified_challenge;
+                result = exchange(*device, activation, sale_key, std::move(remote), deadline, verified_challenge);
+                if (download && result.status == Status::allowed && result.online_verified && result.checked_at &&
+                    (result.features & feature_bit(Feature::core)) != 0) {
+                    result.download = std::make_shared<DownloadGrant>(std::move(*device), trust.aud,
+                        std::move(verified_challenge), *result.checked_at, windows_clock().monotonic_ms);
+                }
+            }
         } catch (const Fault& failure) {
             result = Result(failure.status);
         }
@@ -638,15 +682,16 @@ struct Client::Impl {
     }
 
     static std::future<Result> start(std::shared_ptr<Impl> self, std::optional<std::string> key,
-                                     std::optional<std::string> activation, bool automatic, bool wait_for_profile = false)
+                                     std::optional<std::string> activation, bool automatic, bool wait_for_profile = false,
+                                     bool download = false)
     {
         return std::async(std::launch::async,
-            [self = std::move(self), key = std::move(key), activation = std::move(activation), automatic, wait_for_profile]() mutable {
+            [self = std::move(self), key = std::move(key), activation = std::move(activation), automatic, wait_for_profile, download]() mutable {
                 const auto deadline = ExchangeClock::now() + exchange_timeout;
                 Result result(Status::storage_error);
                 for (;;) {
                     try {
-                        result = self->run(key, activation, automatic, deadline);
+                        result = self->run(key, activation, automatic, deadline, download);
                     } catch (const Fault& failure) {
                         result = Result(failure.status);
                     } catch (const std::exception&) {
@@ -717,6 +762,11 @@ std::future<Result> Client::refresh(std::optional<std::string> activation_id) co
 std::future<Result> Client::refresh_for_launch() const
 {
     return Impl::start(impl_, std::nullopt, std::nullopt, false, true);
+}
+
+std::future<Result> Client::authorize_download(std::optional<std::string> license_key) const
+{
+    return Impl::start(impl_, std::move(license_key), std::nullopt, false, true, true);
 }
 
 std::future<Result> Client::refresh_if_due() const

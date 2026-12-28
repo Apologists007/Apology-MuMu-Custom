@@ -2,8 +2,9 @@ import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'nod
 import { createReadStream, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname, posix } from 'node:path';
 
-const policy = JSON.parse(readFileSync(new URL('files.json', import.meta.url), 'utf8'));
-const pin = readFileSync(new URL('release-public.hex', import.meta.url), 'utf8').trim();
+const network = process.env.APOLOGY_NETWORK_RELEASE_PUBLIC;
+const policy = JSON.parse(readFileSync(new URL(network ? 'network-files.json' : 'files.json', import.meta.url), 'utf8'));
+const pin = readFileSync(network || new URL('release-public.hex', import.meta.url), 'utf8').trim();
 if (!/^[0-9a-f]{64}$/.test(pin)) throw new Error('Invalid Ed25519 release pin');
 const publicKey = createPublicKey({
     format: 'der', type: 'spki',
@@ -14,6 +15,7 @@ const schema = 'Apology.Windows.Release/1';
 const manifestName = 'Apology.release';
 const versionPattern = /^[0-9]+(?:\.[0-9]+){0,3}(?:-[a-zA-Z0-9.-]+)?$/;
 const maxManifestBytes = 65536;
+const externalClientFiles = new Set(['Bluestacks.exe', 'HD-Player.exe', 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'platforms/qwindows.dll']);
 
 function checkVersion(version) {
     if (typeof version !== 'string' || version.length > 48 || !versionPattern.test(version)) {
@@ -127,11 +129,11 @@ async function verifyRelease(manifest, roots) {
     for (const [index, { root, path }] of inventory.entries()) {
         const entry = manifest.files[index];
         if (entry.root !== root || entry.path !== path || !Number.isSafeInteger(entry.bytes) ||
-            entry.bytes <= 0 || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+            (entry.bytes <= 0 && !(network && entry.bytes === 0 && externalClientFiles.has(path))) || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
             throw new Error(`Invalid release entry: ${root}/${path}`);
         }
         const actual = await measure(roots[root], path);
-        if (actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+        if ((entry.bytes && actual.bytes !== entry.bytes) || actual.sha256 !== entry.sha256) {
             throw new Error(`Release file mismatch: ${root}/${path}`);
         }
     }
@@ -145,6 +147,32 @@ async function main([command, ...args]) {
             `inline constexpr unsigned char release_key[] = { ${bytes.join(', ')} };`,
             'inline constexpr ReleaseFile release_files[] = {', ...entries, '};', '',
         ].join('\n'));
+        return;
+    }
+    if (command === 'sign-network' && network && args.length === 4) {
+        const [version, keyFile, client, factoryInventory] = args;
+        checkVersion(version);
+        const raw = readFileSync(factoryInventory);
+        if (createHash('sha256').update(raw).digest('hex') !== '61a4eecca89202d8824cca1b9821a2ec6375a356fec2b267417706dcb59a0569') {
+            throw new Error('Unrecognized factory XANTARES inventory');
+        }
+        const reference = new Map([...raw.toString('utf8').matchAll(/^([a-f0-9]{64})  client\\(.+)\r?$/gm)]
+            .map(match => [match[2].trimEnd().replaceAll('\\', '/'), match[1]]));
+        const own = policy.client.filter(path => !externalClientFiles.has(path));
+        checkPackageInventory(resolve(client), own);
+        const privateKey = createPrivateKey(readFileSync(keyFile));
+        if (!createPublicKey(privateKey).equals(publicKey)) throw new Error('Wrong release signing key');
+        const seed = privateKey.export({format: 'der', type: 'pkcs8'}).subarray(-32);
+        const files = [];
+        for (const item of inventory) {
+            const sha256 = reference.get(item.path);
+            if (externalClientFiles.has(item.path)) {
+                if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error(`Missing factory file ${item.path}`);
+                files.push({...item, bytes: 0, sha256});
+            } else files.push({...item, ...await measure(resolve(client), item.path, [seed, Buffer.from(seed.toString('hex')), Buffer.from(seed.toString('base64url'))])});
+        }
+        const payload = Buffer.from(JSON.stringify({schema, version, files}));
+        writeFileSync(join(client, manifestName), Buffer.concat([sign(null, payload, privateKey), payload]), {flag: 'wx'});
         return;
     }
     if (command === 'sign' && args.length === 3) {

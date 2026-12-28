@@ -827,26 +827,39 @@ void backend_session()
     }
 
     Profile initial(config.environment), replacement(config.environment);
+    const auto delivery = local ? std::make_unique<Profile>(config.environment) : nullptr;
     send_message({{"ready", true}});
     for (;;) {
         const auto command = read_command();
         const auto action = command.at("action").get<std::string>();
         if (action == "exit") return;
-        config.profile = command.value("replacement", false) ? replacement.label : initial.label;
+        config.profile = local && action == "download" ? delivery->label :
+            command.value("replacement", false) ? replacement.label : initial.label;
         auto client_config = config;
         if (action == "check") client_config.transport.reset();
         Client client(std::move(client_config));
 
         Result result(Status::invalid_input);
         if (action == "activate") result = client.activate(command.at("license_key").get<std::string>()).get();
+        else if (local && action == "download") result = client.authorize_download(command.contains("license_key") ?
+            std::optional<std::string>(command.at("license_key").get<std::string>()) : std::nullopt).get();
         else if (action == "refresh") result = client.refresh().get();
         else if (action == "launch") result = client.refresh_for_launch().get();
         else if (action == "check") {
             if (local && command.value("expire", false)) clock->offset = 7 * 24 * 60 * 60 * 1000LL;
             result = client.check(command.value("capture", false) ? Feature::capture : Feature::core);
         }
-        send_message({{"status", static_cast<int>(result.status)}, {"code", result.code},
-                      {"activation_id", result.activation_id}});
+        Json reply{{"status", static_cast<int>(result.status)}, {"code", result.code}, {"activation_id", result.activation_id}};
+        if (result.download) {
+            const auto version = command.at("version").get<std::string>();
+            const auto range = command.at("range").get<std::string>();
+            const auto headers = result.download->archive_proof(range);
+            reply["session"] = {{"challenge_id", result.download->challenge_id()}, {"version", version},
+                {"proof", result.download->session_proof(version)}};
+            reply["headers"] = {{"X-Apology-Request", headers.request_id}, {"X-Apology-Time", headers.timestamp},
+                {"X-Apology-Proof", headers.proof}, {"Range", range}};
+        }
+        send_message(reply);
     }
 }
 

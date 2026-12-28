@@ -13,6 +13,9 @@
 #include <json.hpp>
 #include <sodium.h>
 #include <apology/obfuscation.hpp>
+#ifdef APOLOGY_NETWORK_RELEASE
+#include "network-compat.hpp"
+#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -98,11 +101,15 @@ std::vector<unsigned char> read_small(HANDLE file, const fs::path &path)
     return bytes;
 }
 
-APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json &entry)
+APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json &entry, std::string_view alternate = {})
 {
     const auto size = file_size(file, path);
-    if (!entry.at("bytes").is_number_unsigned() || entry.at("bytes").get<unsigned long long>() != size)
+    if (!entry.at("bytes").is_number_unsigned())
         file_error(path, L"Размер файла отличается от подписанного выпуска.");
+    const auto expected_size = entry.at("bytes").get<unsigned long long>();
+#ifndef APOLOGY_NETWORK_RELEASE
+    if (!expected_size) file_error(path, L"Размер файла отличается от подписанного выпуска.");
+#endif
 
     crypto_hash_sha256_state state;
     crypto_hash_sha256_init(&state);
@@ -121,7 +128,7 @@ APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json
     char hex[2 * sizeof(digest) + 1];
     crypto_hash_sha256_final(&state, digest);
     sodium_bin2hex(hex, sizeof(hex), digest, sizeof(digest));
-    if (entry.at("sha256") != hex)
+    if (std::string_view(hex) != alternate && (entry.at("sha256") != hex || (expected_size && expected_size != size)))
         file_error(path, L"SHA-256 файла отличается от подписанного выпуска.");
 }
 
@@ -173,13 +180,30 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
         if (entry.at("root") != expected.root || entry.at("path") != expected.path)
             file_error(path, L"Подписанный манифест содержит неожиданный список файлов.");
         const fs::path target = (std::string_view(expected.root) == "client" ? client : reshade) / expected.wide_path;
+#ifdef APOLOGY_NETWORK_RELEASE
+        verify_file(held.open(target), target, entry, legacy_engine_hash(expected.path));
+#else
         verify_file(held.open(target), target, entry);
+#endif
     }
+#ifdef APOLOGY_NETWORK_RELEASE
+    const auto layer_path = client / L"ApologyVulkan" / L"ReShade64.json";
+    const auto data = read_small(held.open(layer_path), layer_path);
+    const auto layer = Json::parse(data).at("layer");
+    if (layer.at("name") != "VK_LAYER_reshade" || layer.at("library_path") != ".\\ReShade64.dll")
+        file_error(layer_path, L"Регистрация слоя Vulkan указывает на другой компонент ReShade.");
+#else
     verify_vulkan_layer(reshade / L"ReShade64.json", held);
+#endif
 }
 
 void start_client(const fs::path &client)
 {
+#ifdef APOLOGY_NETWORK_RELEASE
+    if (!SetEnvironmentVariableW(L"VK_ADD_IMPLICIT_LAYER_PATH", (client / L"ApologyVulkan").c_str()) ||
+        !SetEnvironmentVariableW(L"VK_IMPLICIT_LAYER_PATH", (client / L"ApologyVulkan").c_str()))
+        throw LaunchError{ L"Не удалось настроить слой Vulkan для Apology." };
+#endif
     const auto engine = client / L"Bluestacks.exe";
     auto command = L"\"" + engine.wstring() + L"\" -plugin apology";
     STARTUPINFOW startup{};

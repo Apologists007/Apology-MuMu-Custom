@@ -19,6 +19,19 @@ enum class Status {
     invalid_signature, invalid_input, server_error, unavailable, backoff, busy, not_due
 };
 
+struct DownloadHeaders {
+    std::string request_id, timestamp, proof;
+};
+
+class DownloadAuthorization {
+public:
+    virtual ~DownloadAuthorization() = default;
+    virtual const std::string& challenge_id() const = 0;
+    virtual std::string session_proof(const std::optional<std::string>& version) const = 0;
+    virtual DownloadHeaders archive_proof(const std::string& range) const = 0;
+    virtual std::int64_t server_time() const = 0;
+};
+
 constexpr std::uint32_t feature_bit(Feature feature)
 {
     return std::uint32_t{1} << static_cast<unsigned>(feature);
@@ -38,6 +51,7 @@ struct Result {
     bool online_verified = false;
     std::optional<std::int64_t> checked_at;
     std::optional<std::int64_t> license_expires_at;
+    std::shared_ptr<const DownloadAuthorization> download;
 
     explicit Result(Status value, std::string reason = {}) : status(value), code(std::move(reason)) {}
 };
@@ -102,6 +116,9 @@ public:
     std::future<Result> refresh(std::optional<std::string> activation_id = std::nullopt) const;
     // Mandatory online exchange. Waits briefly if another process is using the profile.
     std::future<Result> refresh_for_launch() const;
+    // The key and profile are identical to the client. The proof is scoped to
+    // the successful challenge and never exposes a general-purpose signer.
+    std::future<Result> authorize_download(std::optional<std::string> license_key = std::nullopt) const;
     // Optional maintenance. Never use a cached result to authorize a launch.
     std::future<Result> refresh_if_due() const;
 

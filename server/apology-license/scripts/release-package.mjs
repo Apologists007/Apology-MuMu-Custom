@@ -13,7 +13,7 @@ export async function fileDigest(path) {
  return digest.digest("base64url");
 }
 
-export function verifyManifest(token, key, kid, aud) {
+export function verifyManifest(token, key, kid, aud, testOnly = true) {
  const [header, body, sig, extra] = token.split(".");
  if (!header || !body || !sig || extra !== undefined) throw Error("Invalid compact manifest");
  const h = JSON.parse(Buffer.from(header, "base64url"));
@@ -23,8 +23,18 @@ export function verifyManifest(token, key, kid, aud) {
  if (manifest.v !== 1 || manifest.aud !== aud || manifest.product !== "apology.windows"
      || !/^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}(?:-[a-z0-9][a-z0-9.-]{0,31})?$/.test(manifest.version)
      || !Number.isSafeInteger(manifest.bytes) || manifest.bytes<1 || manifest.bytes>4_000_000_000
-     || !/^[A-Za-z0-9_-]{43}$/.test(manifest.sha256) || manifest.test !== true) throw Error("Invalid test manifest");
+     || !/^[A-Za-z0-9_-]{43}$/.test(manifest.sha256) || manifest.test !== testOnly) throw Error("Invalid release manifest");
  return manifest;
+}
+
+export async function signPackage({version, archive, output, key, kid, aud, test = false, createdAt}) {
+ const payload = {v:1,aud,product:"apology.windows",version,bytes:(await stat(archive)).size,
+  sha256:await fileDigest(archive),created_at:createdAt ?? Math.floor(Date.now()/1000),test};
+ const input = encoding({alg:"Ed25519",typ:"apology-release-v1",kid})+"."+encoding(payload);
+ const signed = input+"."+sign(null,Buffer.from(input),key).toString("base64url");
+ verifyManifest(signed,createPublicKey(key),kid,aud,test);
+ await writeFile(output,signed+"\n",{flag:"wx"});
+ return {archive,signed,payload};
 }
 
 export async function packFixture({version, output, key, kid, aud}) {
@@ -40,12 +50,7 @@ export async function packFixture({version, output, key, kid, aud}) {
   await writeFile(join(stage,"README.txt"),"Apology synthetic download fixture. Installable components are absent.\n");
   await writeFile(join(stage,"payload.bin"),randomBytes(8*1024*1024));
   execFileSync(process.platform === "win32" ? "tar.exe" : "bsdtar", ["-a","-cf",archive,"-C",stage,"README.txt","payload.bin"]);
-  const payload = {v:1,aud,product:"apology.windows",version,bytes:(await stat(archive)).size,
-   sha256:await fileDigest(archive),created_at:Math.floor(Date.now()/1000),test:true};
-  const input = encoding({alg:"Ed25519",typ:"apology-release-v1",kid})+"."+encoding(payload);
-  const signed = input+"."+sign(null,Buffer.from(input),key).toString("base64url");
-  await writeFile(join(dir,"manifest.jws"),signed+"\n",{flag:"wx"});
-  return {archive,signed,payload};
+  return await signPackage({version,archive,output:join(dir,"manifest.jws"),key,kid,aud,test:true});
  } finally {
   await rm(stage,{recursive:true,force:true});
  }

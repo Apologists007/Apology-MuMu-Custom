@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -22,11 +23,20 @@ async function localBackend(serverDir) {
   process.chdir(serverDir);
   execFileSync(process.execPath, ['scripts/build.mjs']);
   const { local } = await import(pathToFileURL(join(serverDir, 'scripts/local-env.mjs')).href);
-  const server = await local({ publicPort: 0 });
+  const {packFixture} = await import(pathToFileURL(join(serverDir, 'scripts/release-package.mjs')).href);
+  const keys = generateKeyPairSync('ed25519');
+  const audRelease = 'apology.release.test', kid = 'fixture-01';
+  const temp = mkdtempSync(join(tmpdir(), 'apology-sdk-download-'));
+  const fixture = await packFixture({version:'1.0.0-test', output:join(temp,'fixture'), key:keys.privateKey,kid,aud:audRelease});
+  const contents = readFileSync(fixture.archive);
+  rmSync(temp,{recursive:true,force:true});
+  const server = await local({ publicPort: 0, releaseTrust:{RELEASE_KID:kid, RELEASE_AUD:audRelease,
+    RELEASE_PUBLIC:keys.publicKey.export({format:'jwk'}).x} });
   const { AUD: aud, ROOT_KID: root_kid, ROOT_PUBLIC: root_public_key, KEYSET: keyset } = server.tc.bindings;
   return {
     config: { aud, root_kid, root_public_key, keyset, software_key: softwareKey }, origin: (await server.mf.ready).origin,
     adminOrigin: server.adminOrigin, adminFetch: (...args) => server.admin.fetch(...args),
+    release: {server, fixture, contents},
     close: () => server.mf.dispose(),
   };
 }
@@ -131,6 +141,29 @@ const check = async (action, status, code, options = {}) => {
   return reply;
 };
 
+async function sdkDownload() {
+  const {server, fixture, contents} = backend.release;
+  const customer = await admin('/customers', 'POST', {reference:`sdk-download-${randomUUID()}`,email:null}, 201);
+  const license = await admin('/licenses','POST',{customer_id:customer.id,grants:[{...grant,product:windows}]},201);
+  let release = await admin('/releases','POST',{manifest:fixture.signed},201);
+  const stored = await server.bucket.put(`releases/${release.version}/${release.sha256}.zip`,contents,{storageClass:'Standard'});
+  release = await admin(`/releases/${release.id}/seal`,'PATCH',{etag:stored.etag,expected_revision:release.revision,reason:'Local SDK test'});
+  await admin(`/releases/${release.id}`,'PATCH',{state:'published',expected_revision:release.revision,reason:'Local SDK test'});
+  await admin('/releases/control','PATCH',{enabled:true,expected_revision:1,reason:'Local SDK test'});
+  const range = 'bytes=0-255';
+  const native = await standProcess.command({action:'download',license_key:license.license_key,version:release.version,range});
+  assert.equal(native.status,allowed);
+  const opened = await server.download.fetch('http://localhost/v1/download-sessions',{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(native.session)});
+  assert.equal(opened.status,201,opened.status===201?'':await opened.text());
+  const session = await opened.json();
+  assert.equal(session.manifest,fixture.signed);
+  const stream = await server.download.fetch(`http://localhost/v1/downloads/${session.session_id}/archive`,{headers:native.headers});
+  assert.equal(stream.status,206);
+  assert.deepEqual(Buffer.from(await stream.arrayBuffer()),contents.subarray(0,256));
+  pass('Windows SDK signs a Download Worker session and byte range using the activated device');
+}
+
 let license, customer, owner;
 try {
   if (remote) {
@@ -224,6 +257,7 @@ try {
   if (!remote) {
     await check('check', expired, null, { replacement: true, expire: true });
     pass('offline refusal after seven days with simulated elapsed time');
+    await sdkDownload();
   }
 } finally {
   try {

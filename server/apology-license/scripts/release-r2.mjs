@@ -77,7 +77,7 @@ if (command==="monitor") {
  const [, , , manifestPath, archivePath, publicPem, kid, aud] = process.argv;
  const archive=resolve(archivePath);
  const token=(await readFile(manifestPath,"utf8")).trim();
- const m=verifyManifest(token,createPublicKey(await readFile(publicPem)),kid,aud);
+ const m=verifyManifest(token,createPublicKey(await readFile(publicPem)),kid,aud,process.argv[8]!=="--commercial");
  if((await stat(archive)).size!==m.bytes || await fileDigest(archive)!==m.sha256) throw Error("Archive integrity check failed");
  const origin = new URL(process.env.APOLOGY_ADMIN_ORIGIN??"");
  const access = process.env.APOLOGY_RELEASE_ACCESS_TOKEN;
