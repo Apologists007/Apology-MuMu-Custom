@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateRange(1,64)][int]$Jobs = 8, [switch]$FrameGeneration, [string]$Obfuscator)
+param([ValidateRange(1,64)][int]$Jobs = 8, [switch]$FrameGeneration, [string]$Obfuscator, [string]$ProductionLicenseConfig)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -7,7 +7,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-ApologyBuildEnvironment
 $null = Get-Command cmake.exe, ninja.exe
 & "$root\scripts\Restore-D3D12On7.ps1"
-& "$root\licensing\build.ps1" -LibraryOnly -Obfuscator $Obfuscator
+& "$root\licensing\build.ps1" -LibraryOnly -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
 $licensingLib = Join-Path $root 'build/licensing/apology-licensing.lib'
 $build = Join-Path $PSScriptRoot '.build'
 New-Item -ItemType Directory -Path $build -Force | Out-Null

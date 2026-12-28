@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$LibraryOnly, [switch]$DynamicCrt, [string]$Obfuscator)
+param([switch]$LibraryOnly, [switch]$DynamicCrt, [string]$Obfuscator, [string]$ProductionLicenseConfig)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -40,6 +40,13 @@ $crt = if ($DynamicCrt) { '/MD' } else { '/MT' }
 $flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', '/Gy', '/Z7', $crt,
            '/DSODIUM_STATIC', "/I$include", "/external:I$deps", "/external:W0", "/I$sodium/include")
 if ($LibraryOnly) { $flags += '/DNDEBUG' } else { $flags += '/DAPOLOGY_LICENSE_TEST_BUILD' }
+$windowsLicenseFlags = @()
+if ($ProductionLicenseConfig) {
+    $publicConfig = (Resolve-Path -LiteralPath $ProductionLicenseConfig).Path
+    & node.exe "$PSScriptRoot/write-production-header.mjs" $publicConfig "$out/apology_production_license.hpp"
+    if ($LASTEXITCODE) { throw 'Production licensing configuration is invalid' }
+    $windowsLicenseFlags = @('/DAPOLOGY_PRODUCTION_LICENSE', "/I$out")
+}
 $objects = @('client.obj', 'protocol.obj', 'windows.obj')
 $library = if ($LibraryOnly) { 'apology-licensing.lib' } else { 'apology-licensing-test.lib' }
 Push-Location $out
@@ -48,7 +55,7 @@ try {
     $obfuscation = if ($Obfuscator) { Get-ApologyObfuscationFlags }
     & $compiler @flags @obfuscation /c "$source/client.cpp" "$source/protocol.cpp"
     if ($LASTEXITCODE) { throw 'Licensing protocol and client compilation failed' }
-    & cl.exe @flags /c "$source/windows.cpp"
+    & cl.exe @flags @windowsLicenseFlags /c "$source/windows.cpp"
     if ($LASTEXITCODE) { throw 'Licensing Windows integration compilation failed' }
     & lib.exe /nologo "/OUT:$library" @objects $sodiumLib
     if ($LASTEXITCODE) { throw 'Licensing library creation failed' }
