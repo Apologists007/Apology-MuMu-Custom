@@ -377,7 +377,7 @@ private:
 class QuickMenuController final : public QObject, public QAbstractNativeEventFilter {
 public:
     reticle::Layer reticleLayer{profileFile()};
-    QuickMenuController() {
+    explicit QuickMenuController(bool protectedMode=false) : sounds(profileFile(),!protectedMode) {
         QSettings settings(profileFile(),QSettings::IniFormat);
         shortcut=QKeySequence::fromString(settings.value("quickMenu/bind","F6").toString(),
                                           QKeySequence::PortableText);
@@ -416,7 +416,24 @@ public:
         if (qApp) qApp->removeNativeEventFilter(this);
     }
 
+    void setLicensed(bool core,bool performanceAllowed,bool captureAllowed,bool soundsAllowed,bool frameAllowed) {
+        coreLicensed=core;
+        performanceLicensed=core && performanceAllowed;
+        captureLicensed=core && captureAllowed;
+        soundsLicensed=core && soundsAllowed;
+        frameGenerationLicensed=core && frameAllowed;
+        close();
+        sounds.setLicensed(soundsLicensed);
+        capture.setLicensed(captureLicensed);
+        performance.setLicensed(performanceLicensed,frameGenerationLicensed);
+        if (!performanceLicensed) restoreFpsCheckbox();
+        if (!coreLicensed) response.gameContext(false);
+        else response.gameContext(standoffSelected());
+        updateRegistration();
+    }
+
     bool handle(QWidget *widget,QEvent *event) {
+        if (!coreLicensed) return false;
         const auto type=event->type();
         const auto id=widget->objectName();
         if (id=="XantaresTabs" && widget!=tabs) {
@@ -493,7 +510,7 @@ public:
             }
             if (!registered && !binding && gameSelected() && !key->isAutoRepeat() &&
                 QKeySequence(QKeyCombination(key->modifiers(),Qt::Key(key->key())))==shortcut) {
-                toggle();
+                QTimer::singleShot(0,this,[this] {toggle();});
                 return true;
             }
         }
@@ -519,7 +536,7 @@ public:
     }
 
     bool nativeEventFilter(const QByteArray &,void *message,qintptr *result) override {
-        if (!message) return false;
+        if (!coreLicensed || !message) return false;
         const auto *msg=static_cast<MSG *>(message);
         if (msg->message!=WM_HOTKEY) return false;
         if (phrases.nativeHotkey(msg->wParam,msg->lParam)) {
@@ -530,7 +547,8 @@ public:
             const auto keys=ApologyHotkey::keyboard(capture.bind());
             if (keys.key==HIWORD(msg->lParam) &&
                 keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
-                gameSelected() && !panel && !settingsOpen && foregroundClient()) toggleCapture();
+                gameSelected() && !panel && !settingsOpen && foregroundClient())
+                QTimer::singleShot(0,this,[this] {toggleCapture();});
             if (result) *result=0;
             return true;
         }
@@ -538,7 +556,8 @@ public:
             const auto keys=ApologyHotkey::keyboard(performance.shortcut(),true);
             if (keys.key==HIWORD(msg->lParam) &&
                 keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
-                gameSelected() && !panel && foregroundClient()) performance.toggle();
+                gameSelected() && !panel && foregroundClient())
+                QTimer::singleShot(0,this,[this] {performance.toggle();});
             if (result) *result=0;
             return true;
         }
@@ -548,7 +567,7 @@ public:
                 keys.mods==UINT(LOWORD(msg->lParam)&(MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN)) &&
                 gameSelected() && main->isVisible() && !main->isMinimized() &&
                 !panel && !settingsOpen && !binding && !phraseCapturing && !closing && foregroundClient())
-                performance.toggleBenchmark();
+                QTimer::singleShot(0,this,[this] {performance.toggleBenchmark();});
             if (result) *result=0;
             return true;
         }
@@ -591,7 +610,7 @@ private:
         return tabs && main && tabs->currentIndex()>=0 && !wallpaperHomeTab(tabs);
     }
     bool standoffSelected() const {
-        return gameSelected() && tabs->tabText(tabs->currentIndex()).compare("STANDOFF 2",Qt::CaseInsensitive)==0;
+        return coreLicensed && gameSelected() && tabs->tabText(tabs->currentIndex()).compare("STANDOFF 2",Qt::CaseInsensitive)==0;
     }
     void unregisterBind() {
         if (registered) UnregisterHotKey(nullptr,hotkeyId);
@@ -611,6 +630,7 @@ private:
     }
     void toggleCapture() {
         if (capture.active()) capture.stop();
+        else if (!captureLicensed) return;
         else if (gameSelected() && main->isVisible() && !main->isMinimized() && !settingsOpen &&
                  foregroundClient() && capture.start(main)) close();
     }
@@ -666,27 +686,27 @@ private:
     }
     void updateRegistration() {
         updateSoundContext();
-        const bool should=gameSelected()&&!binding&&!phraseCapturing&&!closing&&foregroundClient();
+        const bool should=coreLicensed && gameSelected()&&!binding&&!phraseCapturing&&!closing&&foregroundClient();
         if (!should) unregisterBind();
         else if (!registered) registered=RegisterHotKey(nullptr,hotkeyId,modifiers(shortcut),virtualKey(shortcut));
         const bool phrasesActive=should && standoffSelected() && !panel && !closing && main->isVisible() && !main->isMinimized();
         phrases.setGameWindow(phrasesActive ? reinterpret_cast<HWND>(main->effectiveWinId()) : nullptr);
         const bool performanceActive=should && !panel && main->isVisible() && !main->isMinimized();
-        if (!performanceActive) unregisterPerformanceBind();
+        if (!performanceActive || !performanceLicensed) unregisterPerformanceBind();
         else if (!performanceRegistered) {
             const auto keys=ApologyHotkey::keyboard(performance.shortcut(),true);
             if (keys.key) performanceRegistered=RegisterHotKey(nullptr,performanceHotkeyId,keys.mods|MOD_NOREPEAT,keys.key);
         }
         const bool captureActive=performanceActive && !settingsOpen;
-        if (!captureActive) unregisterBenchmarkBind();
+        if (!captureActive || !performanceLicensed) unregisterBenchmarkBind();
         else if (!benchmarkRegistered) {
             const auto keys=ApologyHotkey::keyboard(performance.benchmarkShortcut(),true);
             if (keys.key) benchmarkRegistered=RegisterHotKey(nullptr,benchmarkHotkeyId,keys.mods|MOD_NOREPEAT,keys.key);
         }
-        if (!captureActive) unregisterCaptureBind();
+        if (!captureActive || !captureLicensed) unregisterCaptureBind();
         else if (!captureRegistered && virtualKey(capture.bind()))
             captureRegistered=RegisterHotKey(nullptr,captureHotkeyId,modifiers(capture.bind()),virtualKey(capture.bind()));
-        capture.context(main,captureActive);
+        capture.context(main,captureActive && captureLicensed);
         performance.setContext(main,performanceActive);
         reticleLayer.setContext(main,performanceActive && !settingsOpen);
     }
@@ -778,7 +798,7 @@ private:
     }
     void toggle() {
         if (panel) {close(); return;}
-        if (closing || !gameSelected() || !main->isVisible() || main->isMinimized() ||
+        if (!coreLicensed || closing || !gameSelected() || !main->isVisible() || main->isMinimized() ||
             QApplication::activeModalWidget() || QApplication::activePopupWidget()) return;
         if (auto *overlay=nativeSettings(); overlay && overlay->isVisible()) return;
 
@@ -808,6 +828,10 @@ private:
                     updateRegistration();
                 },[this] {return performance.shortcut();},[this] {return capture.bind();},[this] {return performance.benchmarkShortcut();});
             },[this](QWidget *parent) {
+                if (!performanceLicensed) {
+                    if (frameGenerationLicensed) return performance.createFrameGenerationPane(parent);
+                    return static_cast<QWidget *>(new QLabel(QStringLiteral("Лицензия не включает Performance."),parent));
+                }
                 return performance.createPane(parent,
                     [this](bool active) { phraseCapturing=active; updateRegistration(); },
                     [this](const QKeySequence &bind) {return validatePerformanceBind(bind);},
@@ -815,13 +839,17 @@ private:
                     [this] {return turnOffStockFps();},
                     [this](const QKeySequence &bind) {return validatePerformanceBind(bind,true);});
             },standoffSelected() ? &response : nullptr,[this](QWidget *parent) {
+                if (!captureLicensed)
+                    return static_cast<QWidget *>(new QLabel(QStringLiteral("Лицензия не включает запись."),parent));
                 return capture.createPane(parent,[this] {toggleCapture();},
                     [this](QWidget *widget) {editCaptureBind(widget);},
                     [this](bool modal) {binding=modal; updateRegistration();});
             },[this](QWidget *parent) {
-                return new apology_sounds::Pane(parent,sounds,[this](bool modal) {
+                if (!soundsLicensed)
+                    return static_cast<QWidget *>(new QLabel(QStringLiteral("Лицензия не включает Apology Sounds."),parent));
+                return static_cast<QWidget *>(new apology_sounds::Pane(parent,sounds,[this](bool modal) {
                     binding=modal; updateRegistration();
-                });
+                }));
             });
         position();
         panel->setCursor(Qt::ArrowCursor);
@@ -856,7 +884,19 @@ private:
         }
         return false;
     }
+    void restoreFpsCheckbox() {
+        if (!nativeFps || !apologyFps) return;
+        auto *layout=nativeFps->parentWidget()->layout();
+        if (!layout) return;
+        delete layout->replaceWidget(apologyFps,nativeFps);
+        delete apologyFps.data();
+        nativeFps->setProperty("apologyFpsReplaced",false);
+        nativeFps->show();
+        if (nativeFpsWasEnabled && !nativeFps->isChecked()) nativeFps->click();
+    }
+
     void replaceFpsCheckbox(QCheckBox *stock) {
+        if (!performanceLicensed) return;
         if (stock->property("apologyFpsReplaced").toBool() || !stock->parentWidget() || !stock->isEnabled()) return;
         auto *parent=stock->parentWidget();
         auto *layout=parent->layout();
@@ -876,6 +916,9 @@ private:
             delete check;
             return;
         }
+        nativeFps=stock;
+        apologyFps=check;
+        nativeFpsWasEnabled=wasEnabled;
         stock->setProperty("apologyFpsReplaced",true);
         stock->hide();
         performance.bindSettingsFps(check);
@@ -961,7 +1004,10 @@ private:
         updateRegistration();
     }
 
-    apology_sounds::Controller sounds{profileFile()};
+    bool coreLicensed=true, performanceLicensed=true, captureLicensed=true, soundsLicensed=true, frameGenerationLicensed=true;
+    QPointer<QCheckBox> nativeFps, apologyFps;
+    bool nativeFpsWasEnabled=false;
+    apology_sounds::Controller sounds;
     bool soundLaunchBackdrop=false;
     input_response::Controller response;
     bool settingsOpen=false;

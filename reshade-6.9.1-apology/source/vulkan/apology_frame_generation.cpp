@@ -1,4 +1,5 @@
 #include "apology_frame_generation.hpp"
+#include "apology_rights.hpp"
 #include "apology_frame_generation_control.hpp"
 #include "vulkan_hooks.hpp"
 #include "vulkan_impl_device.hpp"
@@ -270,7 +271,8 @@ namespace reshade::vulkan
         const VkSwapchainCreateInfoKHR &info, HWND window, const std::vector<VkImage> &images)
     {
         constexpr auto usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if ((info.imageUsage & usage) != usage || info.imageArrayLayers != 1 || images.size() < 3 ||
+        if (!apology_rights::allows(::apology::licensing::Feature::frame_generation) ||
+            (info.imageUsage & usage) != usage || info.imageArrayLayers != 1 || images.size() < 3 ||
             (info.flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR) != 0 ||
             info.imageColorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR ||
             (info.imageFormat != VK_FORMAT_B8G8R8A8_UNORM && info.imageFormat != VK_FORMAT_R8G8B8A8_UNORM) ||
@@ -352,6 +354,8 @@ namespace reshade::vulkan
 
     void apology_frame_generation::report_original(VkResult result)
     {
+        if (!apology_rights::allows(::apology::licensing::Feature::frame_generation))
+            return;
         auto *const control = session();
         if (control->enabled() && present_succeeded(result)) {
             control->add_original();
@@ -375,6 +379,9 @@ namespace reshade::vulkan
             control->set_status(status);
             return false;
         };
+
+        if (!apology_rights::allows(::apology::licensing::Feature::frame_generation))
+            return pause(apology_fg::status::waiting);
 
         const auto selected = control->selected_mode();
         if (selected == apology_fg::mode::off)

@@ -4,12 +4,13 @@
 #if RESHADE_GUI
 
 #include "runtime.hpp"
+#include "apology_rights.hpp"
 #include "runtime_effect.hpp"
 #include "apology_library.hpp"
 #include "imgui_widgets.hpp"
 #include "addon_manager.hpp"
 #include <stb_image.h>
-#include <stb_image_write.h>
+#include <fpng.h>
 #include <stb_image_resize2.h>
 #include <cmath>
 #include <cstdlib>
@@ -195,6 +196,8 @@ void draw_apology_header(ImFont *heading, ImFont *body, const std::string &short
 
 void reshade::runtime::draw_apology()
 {
+    if (!apology_rights::allows(::apology::licensing::Feature::reshade_extras))
+        return;
 	report_apology_preset_result();
 	if (!_apology_open)
 	{
@@ -648,11 +651,29 @@ void reshade::runtime::save_apology_preset()
 	if (is_loading() || _is_in_preset_transition)
 		return;
 	save_current_preset();
-	queue_apology_thumbnail(_current_preset_path);
+    if (apology_rights::allows(::apology::licensing::Feature::reshade_extras))
+        queue_apology_thumbnail(_current_preset_path);
 }
 
 void reshade::runtime::capture_apology_thumbnail()
 {
+    const bool entitled = apology_rights::allows(::apology::licensing::Feature::reshade_extras);
+    if (_apology_thumbnail_write.valid() &&
+        _apology_thumbnail_write.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        bool saved = false;
+        try { saved = _apology_thumbnail_write.get(); }
+        catch (...) {}
+        if (entitled) {
+            if (saved) release_apology_thumbnails();
+            _apology_status = saved ? "Миниатюра обновлена." : "Не удалось записать миниатюру.";
+        }
+    }
+    if (!entitled) {
+        _apology_capture.clear();
+        return;
+    }
+    if (_apology_capture.empty() || _apology_thumbnail_write.valid()) return;
 	if (is_loading() || _is_in_preset_transition || !_width || !_height ||
 		std::chrono::steady_clock::now() < _apology_capture_after)
 		return;
@@ -660,8 +681,6 @@ void reshade::runtime::capture_apology_thumbnail()
 	const fs::path preset = std::move(_apology_capture);
 	_apology_capture.clear();
 	if (preset != _current_preset_path)
-		return;
-	if (!ini_file::flush_cache(preset) && !library::is_preset(preset))
 		return;
 	const int width = std::max(1, static_cast<int>(std::lround(_width * std::min(320. / _width, 220. / _height))));
 	const int height = std::max(1, static_cast<int>(std::lround(_height * std::min(320. / _width, 220. / _height))));
@@ -679,25 +698,31 @@ void reshade::runtime::capture_apology_thumbnail()
 	for (size_t i = 3; i < preview.size(); i += 4)
 		preview[i] = 255;
 
-	const fs::path dest = library::thumbnail(preset);
-	fs::path temp = dest;
-	temp += L".tmp";
-	std::ofstream file(temp, std::ios::binary | std::ios::trunc);
-	const int saved = file && stbi_write_png_to_func([](void *user, void *data, int bytes) {
-		static_cast<std::ofstream *>(user)->write(static_cast<const char *>(data), bytes);
-	}, &file, width, height, 4, preview.data(), width * 4);
-	file.close();
-	std::error_code ec;
-	if (saved && file)
-		fs::rename(temp, dest, ec);
-	if (!saved || !file || ec)
-	{
-		fs::remove(temp, ec);
-		_apology_status = "Не удалось записать миниатюру.";
-		return;
-	}
-	release_apology_thumbnails();
-	_apology_status = "Миниатюра обновлена.";
+    std::packaged_task<bool()> write([preset, width, height, pixels = std::move(preview)] {
+        if (!apology_rights::allows(::apology::licensing::Feature::reshade_extras) ||
+            (!ini_file::flush_cache(preset) && !library::is_preset(preset)))
+            return false;
+
+        std::vector<uint8_t> encoded;
+        if (!fpng::fpng_encode_image_to_memory(pixels.data(), width, height, 4, encoded))
+            return false;
+
+        const fs::path dest = library::thumbnail(preset);
+        fs::path temp = dest;
+        temp += L".tmp";
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(encoded.data()), encoded.size());
+        file.close();
+
+        std::error_code error;
+        if (file) fs::rename(temp, dest, error);
+        if (file && !error) return true;
+        fs::remove(temp, error);
+        return false;
+    });
+    auto finished = write.get_future();
+    _worker_threads.emplace_back(std::move(write));
+    _apology_thumbnail_write = std::move(finished);
 }
 
 void reshade::runtime::release_apology_thumbnails()

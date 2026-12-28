@@ -19,6 +19,9 @@ try {
     & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /DUNICODE /D_UNICODE "/Fe:$TestName.exe" $inputs Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib advapi32.lib pdh.lib dxgi.lib shell32.lib ole32.lib /link /INCREMENTAL:NO
     if ($LASTEXITCODE) { throw "Test compilation failed: $TestName" }
     $testArgs = @()
+    if ($TestName -eq 'license-ui-smoke') {
+        $testArgs = @((Join-Path $out 'ApologyPlugin.dll'), 'unlicensed')
+    }
     if ($TestName -eq 'sounds-core-smoke') {
         $testArgs = @(Get-ChildItem -LiteralPath "$root\soundpacks" -Filter '*.wav' -Recurse -File |
             ForEach-Object { $_.FullName })

@@ -6,6 +6,7 @@
 #include "runtime.hpp"
 #include "runtime_manager.hpp"
 #include "ini_file.hpp"
+#include "apology_rights.hpp"
 #include <cassert>
 #include <unordered_set>
 #include <algorithm> // std::remove
@@ -58,6 +59,7 @@ void reshade::create_effect_runtime(api::swapchain *swapchain, api::command_queu
 	if (config.get("GENERAL", "Disable"))
 		return;
 
+	reshade::apology_rights::start();
 	const auto runtime = new reshade::runtime(swapchain, graphics_queue, config.path(), vr);
 	swapchain->set_private_data(GUID_EffectRuntime, reinterpret_cast<uintptr_t>(runtime));
 

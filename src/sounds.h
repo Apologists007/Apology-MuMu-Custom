@@ -48,12 +48,18 @@ inline void writeSettings(QSettings &settings,Device d,const Settings &value) {
 
 class Controller final : public QObject {
 public:
-    explicit Controller(const QString &file)
+    explicit Controller(const QString &file,bool allowed=true)
         : settings(file,QSettings::IniFormat),root(QFileInfo(file).absolutePath()+"/sounds"),
-          options{readSettings(settings,Device::Keyboard),readSettings(settings,Device::Mouse)} {
+          options{readSettings(settings,Device::Keyboard),readSettings(settings,Device::Mouse)},licensed(allowed) {
         reload();
     }
     ~Controller() override {shutdown();}
+    void setLicensed(bool allowed) {
+        if (licensed==allowed) return;
+        licensed=allowed;
+        stopPreview();
+        reload();
+    }
     void shutdown() {
         shuttingDown=true;
         stopPreview();
@@ -96,6 +102,7 @@ public:
     // Preview deliberately works while the simulator is disabled; it has
     // its own short-lived audio engine and never installs any input hooks.
     QString preview(Device d) {
+        if (!licensed) return QStringLiteral("Лицензия не включает Apology Sounds.");
         stopPreview();
         QString error;
         auto pack=loadPack(packPath(d,get(d).pack),d,error);
@@ -140,6 +147,7 @@ public:
         if (context && newForeground!=context) setGameWindow(nullptr);
     }
 private:
+    bool licensed;
     QString packPath(Device d,const QString &id) const {
         const QString external=QDir(QDir(root).filePath(deviceDirectory(d))).filePath(id);
         // A local directory of the same ID intentionally overrides a bundled
@@ -154,7 +162,7 @@ private:
         detachHooks();
         audio.reset();
         errors={};
-        if (shuttingDown) return;
+        if (shuttingDown || !licensed) return;
         std::array<std::unique_ptr<Pack>,2> packs;
         for (unsigned i=0;i<2;++i) {
             const auto d=Device(i);

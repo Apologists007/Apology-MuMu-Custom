@@ -244,12 +244,19 @@ public:
         delete hud;
     }
 
+    void setLicensed(bool allowed,bool fgAllowed) {
+        licensed=allowed;
+        frameGenerationLicensed=fgAllowed;
+        if (!allowed) stopBenchmark();
+        setContext(window,active);
+    }
+
     const QKeySequence &shortcut() const { return options.shortcut; }
     const QKeySequence &benchmarkShortcut() const { return benchmarkBind; }
     bool benchmarkActive() const {return benchmarking;}
     void toggleBenchmark(int selectedDuration=-1) {
         if (benchmarking) {stopBenchmark();return;}
-        if (!window) return;
+        if (!licensed || !window) return;
         benchmarking=true;
         ending=false;
         benchmarkConfig=snapshot();
@@ -275,7 +282,7 @@ public:
         window=owner;
         const bool becameActive=!active && gameVisible;
         active=gameVisible;
-        const auto fg=active ? apology_fg::open_control(findCanvas(window).pid) : nullptr;
+        const auto fg=active && frameGenerationLicensed && window ? apology_fg::open_control(findCanvas(window).pid) : nullptr;
         fgHud=fg && fg->enabled();
         if (becameActive && !pendingNotice.isEmpty() && window) {
             QToolTip::showText(window->mapToGlobal(QPoint(24,24)),pendingNotice,window,QRect(),2500);
@@ -335,6 +342,7 @@ public:
     }
 
     void toggle() {
+        if (!licensed) return;
         auto changed=options;
         changed.enabled=!changed.enabled;
         if (changed.save()) options=changed;
@@ -535,8 +543,15 @@ public:
         tabs->addTab(bench,QStringLiteral("Бенчмарк"));
         historyPane=new benchmark::HistoryPane(tabs);
         tabs->addTab(historyPane,QStringLiteral("История"));
-        tabs->addTab(new apology_fg::Pane(tabs,[this] {return findCanvas(window).pid;},fgMetrics,
+        if (frameGenerationLicensed)
+            tabs->addTab(createFrameGenerationPane(tabs),QStringLiteral("Генерация кадров"));
+        return pane;
+    }
+
+    QWidget *createFrameGenerationPane(QWidget *parent) {
+        return new apology_fg::Pane(parent,[this] {return frameGenerationLicensed?findCanvas(window).pid:0;},fgMetrics,
             [this](DWORD mask) {
+                if (!frameGenerationLicensed) return false;
                 QSettings settings(profileFile(),QSettings::IniFormat);
                 settings.setValue("performance/fgHud", uint(mask));
                 settings.sync();
@@ -544,17 +559,18 @@ public:
                 fgMetrics=mask;
                 setContext(window,active);
                 return true;
-            }),QStringLiteral("Генерация кадров"));
-        return pane;
+            });
     }
 
 private:
+    bool licensed=true,frameGenerationLicensed=true;
     struct Canvas {
         HWND window=nullptr;
         DWORD pid=0;
         bool ambiguous=false;
     };
     static Canvas findCanvas(QWidget *owner) {
+        if (!owner) return {};
         const auto parent=reinterpret_cast<HWND>(owner->effectiveWinId());
         if (!parent) return {};
         Canvas match;
@@ -640,14 +656,14 @@ private:
         }
     }
     quint32 hudMask() const {
-        return (options.enabled?(options.mask & ~(1u<<Fps)):0u) | (settingsFps?(1u<<Fps):0u);
+        return licensed ? ((options.enabled?(options.mask & ~(1u<<Fps)):0u) | (settingsFps?(1u<<Fps):0u)) : 0u;
     }
 
     bool wantsHud() const {return active && (hudMask() || (fgHud && fgMetrics));}
 
     void start() {
         if (monitor || !window) return;
-        const bool bench=benchmarking && !ending;
+        const bool bench=licensed && benchmarking && !ending;
         const quint32 metrics=hudMask();
         if (!bench && !wantsHud()) return;
         const auto runId=++generation;

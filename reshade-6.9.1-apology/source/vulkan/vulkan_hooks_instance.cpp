@@ -4,6 +4,7 @@
  */
 
 #include "vulkan_hooks.hpp"
+#include "apology_rights.hpp"
 #include "dll_log.hpp"
 #ifdef RESHADE_TEST_APPLICATION
 #include "hook_manager.hpp"
@@ -38,6 +39,7 @@ struct VkLayerInstanceCreateInfo
 
 VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *pCreateInfo, const VkAllocationCallbacks *pAllocator, VkInstance *pInstance)
 {
+	reshade::apology_rights::start();
 	reshade::log::message(reshade::log::level::info, "Redirecting vkCreateInstance(pCreateInfo = %p, pAllocator = %p, pInstance = %p) ...", pCreateInfo, pAllocator, pInstance);
 
 	assert(pCreateInfo != nullptr && pInstance != nullptr);

@@ -7,10 +7,16 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-ApologyBuildEnvironment
 $null = Get-Command cmake.exe, ninja.exe
 & "$root\scripts\Restore-D3D12On7.ps1"
+& "$root\licensing\build.ps1" -LibraryOnly
+$licensingLib = Join-Path $root 'build/licensing/apology-licensing.lib'
 $build = Join-Path $PSScriptRoot '.build'
 New-Item -ItemType Directory -Path $build -Force | Out-Null
+$previousVsLanguage = $env:VSLANG
 Push-Location $build
 try {
+    # Match Ninja's MSVC include tracking even on localized Windows installs.
+    $env:VSLANG = '1033'
+
     & cl.exe /nologo /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS "$root\capture\shader-build.c" /Fe:shader-build.exe
     if ($LASTEXITCODE) { throw 'Host shader compiler build failed' }
     $profiles = [ordered]@{
@@ -38,10 +44,11 @@ try {
         }
         $frameGenerationLib = Join-Path $cargoOutput 'release\apology_ghostframe.lib'
     }
-    & cmake.exe -S $PSScriptRoot -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRESHADE_ADDON=1 "-DAPOLOGY_FRAME_GENERATION_LIB=$frameGenerationLib"
+    & cmake.exe -S $PSScriptRoot -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DRESHADE_ADDON=1 "-DAPOLOGY_FRAME_GENERATION_LIB=$frameGenerationLib" "-DAPOLOGY_LICENSING_LIB=$licensingLib"
     if ($LASTEXITCODE) { throw 'ReShade configuration failed' }
     & cmake.exe --build $build --parallel $Jobs
     if ($LASTEXITCODE) { throw 'ReShade build failed' }
 } finally {
+    $env:VSLANG = $previousVsLanguage
     Pop-Location
 }

@@ -57,6 +57,7 @@ namespace reshade::vulkan
 		using swapchain_impl::_swap_index;
 #if APOLOGY_FRAME_GENERATION
 		std::shared_ptr<apology_frame_generation> frame_generation;
+		bool frame_generation_pending = false;
 #endif
 
 #if VK_EXT_full_screen_exclusive

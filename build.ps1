@@ -2,6 +2,7 @@
 param([switch]$HardwareMonitor)
 
 $ErrorActionPreference = 'Stop'
+& "$PSScriptRoot/licensing/build.ps1" -LibraryOnly -DynamicCrt
 . "$PSScriptRoot\scripts\BuildEnvironment.ps1"
 Set-ApologyBuildEnvironment -Qt
 $out = Join-Path $PSScriptRoot 'build'
@@ -18,7 +19,7 @@ try {
     }
     & "$qt\bin\rcc.exe" "$source\apology.qrc" -o qrc_apology.cpp
     if ($LASTEXITCODE) { throw 'Qt resource compilation failed' }
-    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /LD /W3 /DQT_NO_DEBUG /DNDEBUG /DUNICODE /D_UNICODE /Fe:ApologyPlugin.dll "$source\plugin.cpp" qrc_apology.cpp Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib pdh.lib dxgi.lib shell32.lib ole32.lib /link /INCREMENTAL:NO
+    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /LD /W3 /DQT_NO_DEBUG /DNDEBUG /DUNICODE /D_UNICODE "/I$PSScriptRoot/licensing/include" /Fe:ApologyPlugin.dll "$source\plugin.cpp" qrc_apology.cpp Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib pdh.lib dxgi.lib shell32.lib ole32.lib "$out/licensing-md/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib advapi32.lib winhttp.lib /link /INCREMENTAL:NO /NODEFAULTLIB:LIBCMT
     if ($LASTEXITCODE) { throw 'Plugin compilation failed' }
 
     if ($HardwareMonitor) {

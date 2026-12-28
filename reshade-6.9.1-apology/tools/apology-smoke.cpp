@@ -25,6 +25,7 @@ static bool on_open(reshade::api::effect_runtime *, bool open, reshade::api::inp
 static HMODULE layer = nullptr;
 static void on_runtime(reshade::api::effect_runtime *value) { runtime = value; }
 static bool save_pressed = false;
+static bool stock_overlay = false;
 static bool restart = false, bind_focused = false, bind_sent = false;
 static unsigned int bind_frame = 0;
 static unsigned int test_key = VK_DELETE;
@@ -201,6 +202,14 @@ static void test_effect()
 {
 	const auto technique = runtime->find_technique("Smoke.fx", "ApologySmoke");
 	REQUIRE(technique.handle != 0);
+    if (stock_overlay)
+    {
+        REQUIRE(openings == 1 && overlay_frames > 0);
+        REQUIRE(runtime->get_technique_state(technique));
+        REQUIRE(!save_pressed && import_step == 0);
+        std::puts("Stock overlay and effect verified without ReShade Extras");
+        return;
+    }
 	std::printf("Overlay opened %u times, rebind field=%d, rebind sent=%d, save action=%d\n",
 		openings, bind_focused, bind_sent, save_pressed);
 	REQUIRE(openings == (restart ? 1u : 2u));
@@ -451,10 +460,34 @@ static void vulkan(HWND hwnd)
 	DestroyInstance(instance, nullptr);
 }
 
+static LONG WINAPI report_crash(EXCEPTION_POINTERS *exception)
+{
+    auto context = *exception->ContextRecord;
+    std::fprintf(stderr, "Unhandled 0x%08lx\n", exception->ExceptionRecord->ExceptionCode);
+    for (int frame = 0; frame < 12 && context.Rip; ++frame) {
+        MEMORY_BASIC_INFORMATION region{};
+        if (!VirtualQuery(reinterpret_cast<void *>(context.Rip), &region, sizeof(region))) break;
+        wchar_t module[MAX_PATH]{};
+        GetModuleFileNameW(static_cast<HMODULE>(region.AllocationBase), module, MAX_PATH);
+        std::fprintf(stderr, "%ls+0x%llx\n", module, context.Rip - reinterpret_cast<DWORD64>(region.AllocationBase));
+        DWORD64 base = 0, establisher = 0;
+        void *data = nullptr;
+        if (const auto function = RtlLookupFunctionEntry(context.Rip, &base, nullptr))
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &data, &establisher, nullptr);
+        else {
+            context.Rip = *reinterpret_cast<const DWORD64 *>(context.Rsp);
+            context.Rsp += sizeof(DWORD64);
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int wmain(int argc, wchar_t **argv)
 {
+	SetUnhandledExceptionFilter(report_crash);
 	if (argc != 3 && argc != 4) return 2;
-	restart = argc == 4;
+	stock_overlay = argc == 4 && wcscmp(argv[3], L"stock") == 0;
+	restart = argc == 4 && !stock_overlay;
 	test_key = restart ? VK_F10 : VK_DELETE;
 	stage_path = std::filesystem::path(argv[1]).parent_path();
 	layer = LoadLibraryW(argv[1]);

@@ -77,7 +77,14 @@ public:
     QKeySequence bind() const {return shortcut;}
     void normalizeBind(bool valid) {if (!valid) shortcut=QKeySequence(Qt::Key_F9);}
 
+    void setLicensed(bool allowed) {
+        licensed=allowed;
+        if (!licensed) stop();
+        refresh();
+    }
+
     bool start(QWidget *main) {
+        if (!licensed) return fail(tr("Лицензия не включает запись."));
         if (state!=Idle) return false;
         diagnostic.clear();
         HWND root=reinterpret_cast<HWND>(main->effectiveWinId());
@@ -248,6 +255,7 @@ public:
     }
 
 private:
+    bool licensed=true;
     enum State { Idle, Starting, Recording, Stopping };
 
     void save(const QString &key,const QVariant &value) {
@@ -271,6 +279,7 @@ private:
         case 9: return tr("Запись остановлена до первого кадра.");
         case 10: return tr("Игровая область изменилась до первого кадра.");
         case 11: return tr("Кодировщик прервал запись.");
+        case 13: return tr("Доступ к записи не подтверждён. Проверьте лицензию Apology.");
         case 12: return tr("Не удалось завершить MP4. Проверьте папку записей.");
         default: return tr("Не удалось запустить запись.");
         }

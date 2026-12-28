@@ -9,6 +9,7 @@
 #include "vulkan_impl_swapchain.hpp"
 #if APOLOGY_FRAME_GENERATION
 #include "apology_frame_generation.hpp"
+#include "apology_rights.hpp"
 #endif
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
@@ -386,9 +387,14 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 	vk.GetSwapchainImagesKHR(device, swapchain_impl->_orig, &num_images, swapchain_impl->_back_buffers.data());
 
 #if APOLOGY_FRAME_GENERATION
-	if (is_apology_surface(hwnd))
+	swapchain_impl->frame_generation_pending = is_apology_surface(hwnd);
+	if (swapchain_impl->frame_generation_pending &&
+		reshade::apology_rights::allows(::apology::licensing::Feature::frame_generation))
+	{
+		swapchain_impl->frame_generation_pending = false;
 		swapchain_impl->frame_generation = reshade::vulkan::apology_frame_generation::prepare(
 			device_impl, create_info, hwnd, swapchain_impl->_back_buffers);
+	}
 #endif
 
 	// Register swap chain images
@@ -663,6 +669,15 @@ VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *pPr
 #if APOLOGY_FRAME_GENERATION
 	auto *const swapchain = present_info.swapchainCount == 1 ?
 		device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, true>(*present_info.pSwapchains) : nullptr;
+	// A license can load after swapchain creation. At the next single-swapchain
+	// present this only prepares CPU state. GPU initialization happens in FG present.
+	if (swapchain != nullptr && swapchain->frame_generation_pending &&
+		reshade::apology_rights::allows(::apology::licensing::Feature::frame_generation))
+	{
+		swapchain->frame_generation_pending = false;
+		swapchain->frame_generation = reshade::vulkan::apology_frame_generation::prepare(
+			device_impl, swapchain->_create_info, swapchain->_hwnd, swapchain->_back_buffers);
+	}
 	if (swapchain == nullptr || !swapchain->frame_generation ||
 		!swapchain->frame_generation->present(queue_impl, present_info, swapchain, result))
 #endif

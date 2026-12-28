@@ -31,6 +31,16 @@ add_subdirectory(deps)
 #
 
 add_library(ReShade SHARED)
+set(APOLOGY_LICENSING_LIB "" CACHE FILEPATH "Apology Windows licensing static library")
+if(NOT EXISTS "${APOLOGY_LICENSING_LIB}")
+  message(FATAL_ERROR "Build via build-apology.ps1 or provide APOLOGY_LICENSING_LIB")
+endif()
+target_sources(ReShade PRIVATE source/apology_rights.cpp)
+target_compile_definitions(ReShade PRIVATE APOLOGY_WINDOWS_LICENSING=1)
+target_include_directories(ReShade PRIVATE ../licensing/include)
+target_link_libraries(ReShade PRIVATE
+  "${APOLOGY_LICENSING_LIB}" bcrypt ncrypt crypt32 shell32 ole32 advapi32 winhttp
+)
 
 set(APOLOGY_FRAME_GENERATION_LIB "" CACHE FILEPATH "Optional Windows x64 Ghostframe static library")
 if(APOLOGY_FRAME_GENERATION_LIB)
