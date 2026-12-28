@@ -29,6 +29,43 @@ $env:APOLOGY_QT_ROOT = 'C:\Qt\6.8.3\msvc2022_64'
 SHA-256 парного EXE перед запуском записи. Отдельная пересборка Capture
 может дать другой хеш и потребовать пересборки этой пары.
 
+## Release и эксперимент xollvm
+
+Штатная сборка использует MSVC с оптимизацией и удалением неиспользуемых
+секций. Плагин экспортирует две точки входа Qt, Capture сохраняет
+`NvOptimusEnablement`, а ReShade сохраняет экспортный ABI из
+`res/exports.def` и обязательные интерфейсы слоя и дополнений.
+Компоновщик создаёт полные нативные PDB отдельно и записывает в PE только
+имя PDB. Сохраните символы вместе с контрольными суммами соответствующего
+выпуска в закрытом каталоге вне пакета.
+
+| Компонент | Символы |
+| --- | --- |
+| Launcher | `build/launcher/ApologyLauncher.pdb` |
+| Plugin | `build/ApologyPlugin.pdb` |
+| Capture | `build/capture/ApologyCapture.pdb` |
+| ReShade | `reshade-6.9.1-apology/.build/ReShade.pdb` |
+| Sensors | `build/hardware-monitor/ApologySensors.pdb` после `-HardwareMonitor` |
+
+Для лабораторной сборки используйте отдельный worktree и бесплатный
+xollvm v0.12.0 с LLVM 22 для Windows x64. SHA-256 архива
+`xollvm-windows-llvm22-Release.7z` —
+`c8cc537a0837529ec009e85ff838026f78047b6465c580ffc373356600907ef4`.
+[Релиз xollvm v0.12.0](https://github.com/und3ath/xollvm/releases/tag/v0.12.0)
+
+~~~powershell
+$obfuscator = 'C:\Tools\xollvm\bin\clang-cl.exe'
+.\build.ps1 -HardwareMonitor -Obfuscator $obfuscator
+.\reshade-6.9.1-apology\build-apology.ps1 -FrameGeneration -Obfuscator $obfuscator
+.\release\build.ps1 -Obfuscator $obfuscator
+~~~
+
+`-Obfuscator` включает `split` и `sdiff` с фиксированным seed и проверкой
+LLVM IR. Аннотации ограничены разбором подписанного решения, переводом
+решения в права, входной проверкой Capture и двумя проверками лаунчера.
+Нативный плагин Qt, C-воркер захвата, рендеринг, FG, мышь и звук собираются
+штатным компилятором. Для всех выпускных файлов используется линкер MSVC.
+
 ## Проверки
 
 - `./release/build.ps1` собирает `build/launcher/ApologyLauncher.exe` в том же x64-окружении. Нужен Node.js 22+. Сборка использует закреплённые libsodium и nlohmann/json из SDK лицензирования, статический CRT и открытый ключ из `release/release-public.hex`. Приватный ключ нужен только на этапе подписи. [Выпуск и проверка](DEPLOYMENT.md#подписанный-выпуск)

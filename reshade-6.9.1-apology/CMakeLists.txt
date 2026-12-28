@@ -395,7 +395,7 @@ if(MSVC)
       /Zc:threadSafeInit-
       /utf-8
       /Zc:char8_t-
-      $<$<CONFIG:Release>:/Oi /GL /GF /GS- /Gy>
+      $<$<CONFIG:Release>:/Oi /GL /GF /GS- /Gy /Z7>
       /fp:fast
       $<$<CONFIG:Release>:/GR->
   )
@@ -403,6 +403,8 @@ if(MSVC)
     ReShade
     PRIVATE
       $<$<CONFIG:Release>:/OPT:REF /OPT:NOICF /LTCG>
+      $<$<CONFIG:Release>:/DEBUG:FULL>
+      $<$<CONFIG:Release>:/PDBALTPATH:%_PDB%>
   )
 else()
   target_compile_options(

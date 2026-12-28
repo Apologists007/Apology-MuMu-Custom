@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <apology/obfuscation.hpp>
 
 #include <sodium.h>
 #include <algorithm>
@@ -185,7 +186,7 @@ bool valid_at(const Keyset& keys, Time time)
     return keys.iat <= time && time < keys.exp;
 }
 
-Decision verify_decision(const Trust& trust, const Keyset& keys, const Envelope& token)
+APOLOGY_OBFUSCATE Decision verify_decision(const Trust& trust, const Keyset& keys, const Envelope& token)
 {
     const auto key = keys.keys.find(token.kid);
     require(key != keys.keys.end() && keys.revoked.count(token.kid) == 0, Status::invalid_signature);
