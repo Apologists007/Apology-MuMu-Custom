@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { local } from "../scripts/local-env.mjs";
+import { packFixture, verifyManifest } from "../scripts/release-package.mjs";
+
+const now = () => Math.floor(Date.now()/1000);
+const sha = b => createHash("sha256").update(b).digest("base64url");
+const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+const product = "apology.windows";
+const aud = "apology.release.test";
+const kid = "fixture-01";
+const ec = () => generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+const proof = (key, fields) => sign("sha256",Buffer.from(fields.join("\n")),{key:key.privateKey,dsaEncoding:"ieee-p1363"}).toString("base64url");
+
+test("private R2 delivery through named Service Binding", async t => {
+ const keys = generateKeyPairSync("ed25519");
+ const dir = await mkdtemp(join(tmpdir(),"apology-delivery-test-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {signed,payload,archive} = await packFixture({version:"1.2.3-test",output:join(dir,"package"),key:keys.privateKey,kid,aud});
+ const file = await readFile(archive);
+ const env = await local({publicPort:0,publicLimits:1000,downloadLimits:1000,
+  releaseTrust:{RELEASE_PUBLIC:keys.publicKey.export({format:"jwk"}).x,RELEASE_KID:kid,RELEASE_AUD:aud}});
+ t.after(()=>env.mf.dispose());
+ const {admin,adminOrigin,public:license,download,bucket,database,tc} = env;
+ const request = (worker,url,method,data,headers={}) => worker.fetch(url,{method,headers:{
+  ...(data===undefined?{}:{"Content-Type":"application/json"}),...headers},
+  ...(data===undefined?{}:{body:JSON.stringify(data)})});
+ const adm = (path,method="GET",data,extra={}) => request(admin,adminOrigin+"/admin/v1"+path,method,data,
+  {Origin:adminOrigin,"X-Apology-CSRF":"1","Idempotency-Key":randomUUID(),...extra});
+ const lic = (path,data) => request(license,"http://localhost"+path,"POST",data);
+ const open = (challenge,device,version=null) => request(download,"http://localhost/v1/download-sessions","POST",{
+  challenge_id:challenge,version,proof:proof(device,["APOLOGY-DOWNLOAD-SESSION-V1",tc.bindings.AUD,challenge,version??"-"])
+ });
+ const get = (sid,device,range,nonce=randomUUID(),timestamp=now()) => {
+  const signature=proof(device,["APOLOGY-DOWNLOAD-GET-V1",tc.bindings.AUD,sid,nonce,timestamp,range??"-"]);
+  return request(download,"http://localhost/v1/downloads/"+sid+"/archive","GET",undefined,
+   {"X-Apology-Request":nonce,"X-Apology-Time":String(timestamp),"X-Apology-Proof":signature,...(range?{Range:range}:{})});
+ };
+ async function status(p, expected, code) {
+  const r = await p;
+  assert.equal(r.status,expected,r.status===expected?"":await r.text());
+  if (code) assert.equal((await r.clone().json()).error.code,code);
+  return r;
+ }
+ const json = async (p,s) => (await status(p,s)).json();
+ const patch = (path,body) => adm(path,"PATCH",{...body,reason:"Delivery test"});
+ const device=ec(), other=ec(), jwk=device.publicKey.export({format:"jwk"});
+ const raw=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,"base64url"),Buffer.from(jwk.y,"base64url")]).toString("base64url");
+ const grant={product,expires_at:null,features:["win.core"],max_devices:1};
+ const customer=await json(adm("/customers","POST",{reference:"release-fixture",email:null}),201);
+ const issued=await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
+ async function exchange(activation) {
+  const c=await json(lic("/v1/challenges",activation?{op:"refresh",product,build:1,activation_id:activation}:
+   {op:"activate",product,build:1,provider:"windows_software",device_key:raw,license_key:issued.license_key}),201);
+  const sig=proof(device,["APOLOGY-DEVICE-PROOF-V1",c.aud,c.op,c.product,c.build,c.challenge_id,c.nonce,c.device_thumbprint,c.activation_id??"-",c.expires_at]);
+  const result=await json(lic("/v1/exchanges",{challenge_id:c.challenge_id,proof:sig}),200);
+  return {challenge:c.challenge_id,...JSON.parse(Buffer.from(result.decision.split(".")[1],"base64url"))};
+ }
+ const register = token => adm("/releases","POST",{manifest:token});
+ let release,control,activation,session;
+
+ await t.test("manifest integrity, budget and closed-by-default infrastructure", async () => {
+  assert.deepEqual(verifyManifest(signed,keys.publicKey,kid,aud),payload);
+  assert.equal(sha(file),payload.sha256);
+  const changed=Buffer.from(file);
+  changed[0]^=1;
+  assert.notEqual(sha(changed),payload.sha256);
+  const corrupt=signed.split(".");
+  corrupt[1]=encode({...payload,version:"9.9.9-test"});
+  await status(register(corrupt.join(".")),400);
+  const parts=signed.split(".");
+  const fake=(version,size)=>{
+   const input=parts[0]+"."+encode({...payload,bytes:size,version});
+   return input+"."+sign(null,Buffer.from(input),keys.privateKey).toString("base64url");
+  };
+  // Two concurrent reservations would exceed 8 GB in total once the real fixture is reserved.
+  release=await json(register(signed),201);
+  const budgets=await Promise.all([register(fake("2.0.0-test",4_000_000_000)),register(fake("2.0.1-test",4_000_000_000))]);
+  assert.deepEqual(budgets.map(r=>r.status).sort(),[201,409]);
+  await status(patch("/releases/"+release.id,{state:"published",expected_revision:release.revision}),409);
+  const stored=await bucket.put(`releases/${release.version}/${release.sha256}.zip`,file,{storageClass:"Standard"});
+  release=await json(patch("/releases/"+release.id+"/seal",{etag:stored.etag,expected_revision:release.revision}),200);
+  release=await json(patch("/releases/"+release.id,{state:"published",expected_revision:release.revision}),200);
+  activation=await exchange();
+  assert.equal(activation.decision,"allow");
+  await status(lic("/authorize",{}),404);
+  await status(open(activation.challenge,device),503,"DOWNLOADS_DISABLED");
+  control=await json(patch("/releases/control",{enabled:true,expected_revision:1}),200);
+ });
+
+ await t.test("fresh online activation, proof of possession and replay",async()=>{
+  await status(open(randomUUID(),device),403,"ONLINE_ACTIVATION_REQUIRED");
+  await status(open(activation.challenge,other),403,"INVALID_PROOF");
+  await status(open(activation.challenge,device,"9.9.9-test"),404,"RELEASE_UNAVAILABLE");
+  session=await json(open(activation.challenge,device),201);
+  assert.equal(session.manifest,signed);
+  await status(open(activation.challenge,device),409,"REPLAY");
+  await status(get(session.session_id,other,"bytes=0-9"),403,"INVALID_PROOF");
+  await status(get(session.session_id,device,"bytes=0-9",randomUUID(),now()-61),403,"STALE_REQUEST");
+  await status(get(session.session_id,device,"bytes=0-1,4-5"),416,"RANGE_NOT_SATISFIABLE");
+ });
+
+ await t.test("parallel stream rejected, interruption, range resume and integrity",async()=>{
+  const nonce=randomUUID(),sid=session.session_id;
+  const first=await status(get(sid,device,undefined,nonce),200);
+  assert.equal(first.headers.get("cache-control"),"private, no-store, no-transform");
+  const lock=await status(get(sid,device,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
+  assert.equal(lock.headers.get("Retry-After"),"60");
+  const reader=first.body.getReader();
+  const initial=Buffer.from((await reader.read()).value);
+  assert.ok(initial.length<file.length);
+  await reader.cancel();
+  for(let i=0;i<100;i++){
+   const event=await database.prepare("SELECT outcome FROM download_events WHERE id=?").bind(nonce).first();
+   if(event.outcome!==null) break;
+   await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  const ended=await database.prepare("SELECT outcome FROM download_events WHERE id=?").bind(nonce).first();
+  assert.equal(ended.outcome,"interrupted");
+  await status(get(sid,device,undefined,nonce),409,"REPLAY");
+  const resumed=await status(get(sid,device,"bytes="+initial.length+"-"),206);
+  assert.equal(resumed.headers.get("Content-Range"),`bytes ${initial.length}-${file.length-1}/${file.length}`);
+  assert.equal(sha(Buffer.concat([initial,Buffer.from(await resumed.arrayBuffer())])),payload.sha256);
+  const history=await json(adm("/releases/"+release.id+"/downloads?limit=1"),200);
+  assert.equal(history.items.length,1);
+  assert.ok(history.next_cursor);
+  assert.equal((await json(adm("/releases/"+release.id+"/downloads?limit=1&cursor="+history.next_cursor),200)).items.length,1);
+ });
+
+ await t.test("limits, expiry, revocation, release pause and emergency stop",async()=>{
+  const sid=session.session_id;
+  await database.prepare("UPDATE download_usage SET reads=2000 WHERE day=unixepoch()/86400").run();
+  await status(get(sid,device,"bytes=0-3"),429,"DOWNLOAD_LIMIT");
+  await database.prepare("UPDATE download_usage SET reads=2 WHERE day=unixepoch()/86400").run();
+  await database.prepare("UPDATE grants SET expires_at=unixepoch()-1 WHERE license_id=?").bind(issued.license.id).run();
+  await status(get(sid,device,"bytes=0-3"),403,"DOWNLOAD_DENIED");
+  const denied=await exchange(activation.activation_id);
+  assert.equal(denied.reason,"LICENSE_EXPIRED");
+  await status(open(denied.challenge,device),403,"ONLINE_ACTIVATION_REQUIRED");
+  await database.prepare("UPDATE grants SET expires_at=NULL WHERE license_id=?").bind(issued.license.id).run();
+  const {product:_,...rights}=grant;
+  await json(patch("/licenses/"+issued.license.id+"/grants/"+product,{...rights,state:"revoked",expected_revision:1}),200);
+  await status(get(sid,device,"bytes=0-3"),403,"DOWNLOAD_DENIED");
+  const revoked=await exchange(activation.activation_id);
+  assert.equal(revoked.reason,"LICENSE_REVOKED");
+  await status(open(revoked.challenge,device),403,"ONLINE_ACTIVATION_REQUIRED");
+  await json(patch("/licenses/"+issued.license.id+"/grants/"+product,{...rights,state:"active",expected_revision:2}),200);
+  activation=await exchange(activation.activation_id);
+  session=await json(open(activation.challenge,device),201);
+  release=await json(patch("/releases/"+release.id,{state:"paused",expected_revision:release.revision}),200);
+  await status(get(session.session_id,device,"bytes=0-3"),403,"DOWNLOAD_DENIED");
+  release=await json(patch("/releases/"+release.id,{state:"published",expected_revision:release.revision}),200);
+  activation=await exchange(activation.activation_id);
+  session=await json(open(activation.challenge,device),201);
+  control=await json(patch("/releases/control",{enabled:false,expected_revision:control.revision}),200);
+  await status(get(session.session_id,device,"bytes=0-3"),403,"DOWNLOAD_DENIED");
+  const got=await json(adm("/releases/control"),200);
+  assert.equal(got.enabled,0);
+  assert.equal(got.usage.sessions,3);
+ });
+});

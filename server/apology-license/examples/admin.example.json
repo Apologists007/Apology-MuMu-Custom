@@ -1,0 +1,23 @@
+{
+  "compatibility_date": "2025-11-13",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "apology-staging",
+      "database_id": "YOUR-D1-DATABASE-ID",
+      "migrations_dir": "../migrations"
+    }
+  ],
+  "name": "apology-admin-staging",
+  "main": "../dist/admin.js",
+  "vars": {
+    "AUD": "apology.license.staging",
+    "PEPPER_ID": "pepper-staging-01",
+    "ADMIN_ORIGIN": "YOUR-ADMIN-ORIGIN",
+    "ACCESS_ISSUER": "YOUR-ACCESS-ISSUER",
+    "ACCESS_AUD": "YOUR-ACCESS-AUD",
+    "ADMIN_ROLES": "{}"
+  }
+}

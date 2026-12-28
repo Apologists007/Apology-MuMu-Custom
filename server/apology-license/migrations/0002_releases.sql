@@ -1,0 +1,16 @@
+CREATE TABLE release_control(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),revision INTEGER NOT NULL CHECK(revision>0));
+INSERT INTO release_control VALUES(1,0,1);
+CREATE TABLE releases(id TEXT PRIMARY KEY,version TEXT NOT NULL UNIQUE,bytes INTEGER NOT NULL CHECK(bytes BETWEEN 1 AND 4000000000),sha256 TEXT NOT NULL,manifest TEXT NOT NULL,etag TEXT,state TEXT NOT NULL CHECK(state IN ('draft','published','paused','retired','purged')),published_at INTEGER,revision INTEGER NOT NULL CHECK(revision>0));
+CREATE INDEX releases_latest ON releases(state,published_at DESC,id DESC);
+CREATE TABLE download_sessions(id TEXT PRIMARY KEY,license_id TEXT NOT NULL,activation_id TEXT NOT NULL,release_id TEXT NOT NULL REFERENCES releases(id),build INTEGER NOT NULL,epoch INTEGER NOT NULL,license_revision INTEGER NOT NULL,customer_revision INTEGER NOT NULL,release_revision INTEGER NOT NULL,control_revision INTEGER NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL);
+CREATE INDEX download_sessions_expiry ON download_sessions(expires_at);
+CREATE INDEX download_sessions_license ON download_sessions(license_id,created_at);
+CREATE TABLE download_events(id TEXT PRIMARY KEY,release_id TEXT NOT NULL REFERENCES releases(id),license_id TEXT NOT NULL,at INTEGER NOT NULL,deadline INTEGER NOT NULL,offset INTEGER NOT NULL,bytes INTEGER NOT NULL,ended_at INTEGER,outcome TEXT CHECK(outcome IN ('served','interrupted','storage_error')));
+CREATE INDEX download_events_active ON download_events(license_id,deadline) WHERE ended_at IS NULL;
+CREATE INDEX download_events_license ON download_events(license_id,at);
+CREATE INDEX download_events_history ON download_events(release_id,at DESC,id DESC);
+CREATE INDEX download_events_retention ON download_events(at);
+CREATE TABLE download_usage(day INTEGER PRIMARY KEY,sessions INTEGER NOT NULL,reads INTEGER NOT NULL,authorized_bytes INTEGER NOT NULL);
+CREATE VIEW windows_download_entitlements AS SELECT a.id activation_id,a.license_id,a.device_key,a.seq,a.revision activation_revision,l.revision license_revision,c.revision customer_revision,g.epoch,p.revision policy_revision,p.min_build,g.expires_at FROM activations a JOIN licenses l ON l.id=a.license_id JOIN customers c ON c.id=l.customer_id JOIN grants g ON g.license_id=l.id AND g.product=a.product JOIN product_policy p ON p.product=a.product WHERE a.product='apology.windows' AND a.state='active' AND c.state='active' AND g.state='active' AND (g.expires_at IS NULL OR g.expires_at>unixepoch()) AND EXISTS (SELECT 1 FROM json_each(g.features) WHERE value='win.core');
+CREATE TRIGGER count_download_session AFTER INSERT ON download_sessions BEGIN INSERT INTO download_usage VALUES(unixepoch()/86400,1,0,0) ON CONFLICT(day) DO UPDATE SET sessions=sessions+1; END;
+CREATE TRIGGER count_download_read AFTER INSERT ON download_events BEGIN INSERT INTO download_usage VALUES(unixepoch()/86400,0,1,NEW.bytes) ON CONFLICT(day) DO UPDATE SET reads=reads+1,authorized_bytes=authorized_bytes+NEW.bytes; END;

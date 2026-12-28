@@ -1,0 +1,115 @@
+import {db,q,first,rows,revision,commit,now,uuid,rand,hash,bytes,unb64,b64,utf8,strictJson,id,int,time,str,exact,obj,product,featureList,codeDigest,checkMethod,readBody,response,errorResponse,fail,invalid,unavailable,PRODUCTS,FEATURES,type Env,type DB,type Obj,type Product} from "./common";
+import {authenticate,accessSubject,type Identity,type Auth,type Role} from "./access";
+import { prepareRelease, releaseControl, releaseRecord, releaseView, reserved } from "./release-admin";
+import { readDaily, sessionDaily, storageCap, type Release } from "./release-common";
+type Customer={id:string;reference:string;email:string|null;state:"active"|"disabled";revision:number};
+type Grant={license_id:string;product:Product;state:"active"|"revoked";expires_at:number|null;features:string;max_devices:number;epoch:number};
+type License={id:string;customer_id:string;revision:number;created_at:number};
+type Activation={id:string;license_id:string;product:Product;device_thumbprint:string;provider:string;state:"active"|"retired";revision:number;created_at:number;last_exchange_at:number};
+type Policy={product:Product;min_build:number;revision:number};
+const customerFields="id,reference,email,state,revision";
+const licenseFields="id,customer_id,revision,created_at";
+const activationFields="id,license_id,product,device_thumbprint,provider,state,revision,created_at,last_exchange_at";
+const notFound=()=>fail("NOT_FOUND",404,"Not found.");
+const conflict=(msg="Resource has changed.")=>fail("CONFLICT",409,msg);
+const forbidden=()=>fail("ADMIN_FORBIDDEN",403,"Access denied.");
+const rrank:Record<Role,number>={viewer:0,support:1,owner:2};
+function requireRole(a:Identity,r:Role){if(rrank[a.role]<rrank[r])forbidden()}
+const customer=async(d:DB,i:string)=>await first<Customer>(d,`SELECT ${customerFields} FROM customers WHERE id=?`,i)??notFound();
+const getLicense=async(d:DB,i:string)=>await first<License>(d,`SELECT ${licenseFields} FROM licenses WHERE id=?`,i)??notFound();
+const getActivation=async(d:DB,i:string)=>await first<Activation>(d,`SELECT ${activationFields} FROM activations WHERE id=?`,i)??notFound();
+const getPolicy=async(d:DB,p:Product)=>await first<Policy>(d,"SELECT * FROM product_policy WHERE product=?",p)??notFound();
+const grantRows=(d:DB,i:string)=>rows<Grant>(d,"SELECT * FROM grants WHERE license_id=? ORDER BY product",i);
+function grantView(g:Grant,customerState:string,t=now()){return {product:g.product,state:g.state,effective_state:g.state==="revoked"?"revoked":customerState==="disabled"?"disabled":g.expires_at!==null&&g.expires_at<=t?"expired":"active",expires_at:g.expires_at,features:JSON.parse(g.features),max_devices:g.max_devices,epoch:g.epoch}}
+async function licenseView(d:DB,l:License){let c=await customer(d,l.customer_id);return {...l,grants:(await grantRows(d,l.id)).map(g=>grantView(g,c.state))}}
+function custView(c:Customer,a:Identity){return {...c,email:a.role==="viewer"?null:c.email}}
+function reason(x:unknown):string {
+    if (x===undefined) return "No reason provided.";
+    const value=str(x,/^[^\x00-\x1f\x7f]{0,240}$/u).trim();
+    return value ? str(value,/^[^\x00-\x1f\x7f]{3,240}$/u) : "No reason provided.";
+}
+function reference(x:unknown){return str(x,/^[A-Za-z0-9_.-]{1,80}$/)}
+function email(x:unknown){return x===null?null:str(x,/^[^\x00-\x20\x7f]{1,254}$/)}
+function expected(o:Obj,r:number){if(int(o.expected_revision)!==r)conflict()}
+function expiry(x:unknown,old?:number|null){if(x===null)return null;let t=time(x);if(t<=now()&&t!==old)invalid();return t}
+function grantInput(x:unknown,old?:Grant){let o=exact(x,["product","expires_at","features","max_devices"]),p=product(o.product);return {product:p,expires_at:expiry(o.expires_at,old?.expires_at),features:JSON.stringify(featureList(p,o.features)),max_devices:int(o.max_devices,1,10)}}
+function pageParams(url:URL,filterNames:string[],scope:string){let params=url.searchParams;for(let k of params.keys())if(![...filterNames,"limit","cursor"].includes(k)||params.getAll(k).length!==1)invalid();let limit=25;if(params.has("limit")){let s=params.get("limit")!;if(!/^[1-9][0-9]*$/.test(s))invalid();limit=int(Number(s),1,100)}let filters=filterNames.map(k=>params.get(k)),pos:string|null=null,at:number|null=null;let f=JSON.stringify([scope,...filters]);if(params.has("cursor")){let c=exact(strictJson(utf8(unb64(params.get("cursor")))),["f","id","at"]);if(c.f!==f)invalid();pos=id(c.id);at=c.at===null?null:time(c.at);if((scope==="audit"||scope.startsWith("downloads:"))!==(at!==null))invalid()}return {limit,filters,pos,at,f}}
+function page<T extends {id:string;at?:number}>(items:T[],p:ReturnType<typeof pageParams>){let more=items.length>p.limit,output=items.slice(0,p.limit),last=output.at(-1);return {items:output,next_cursor:more&&last?b64(bytes(JSON.stringify({f:p.f,id:last.id,at:last.at??null}))):null}}
+async function read(req:Request,a:Identity,d:DB,parts:string[],rid:string){let u=new URL(req.url),[res,i,sub]=parts;let data:unknown;
+ if(res==="customers"&&parts.length===1){let p=pageParams(u,["reference"],"customers"),filter=p.filters[0]===null?null:reference(p.filters[0]);let result=await rows<Customer>(d,`SELECT ${customerFields} FROM customers WHERE (? IS NULL OR reference=?) AND (? IS NULL OR id>?) ORDER BY id LIMIT ?`,filter,filter,p.pos,p.pos,p.limit+1);data=page(result.map(c=>custView(c,a)),p)}
+ else if(res==="customers"&&parts.length===2){if(u.search)invalid();data=custView(await customer(d,id(i)),a)}
+ else if(res==="licenses"&&parts.length===1){let p=pageParams(u,["customer_id"],"licenses"),f=p.filters[0]===null?null:id(p.filters[0]);let result=await rows<License>(d,`SELECT ${licenseFields} FROM licenses WHERE (? IS NULL OR customer_id=?) AND (? IS NULL OR id>?) ORDER BY id LIMIT ?`,f,f,p.pos,p.pos,p.limit+1);let sliced=page(result,p);if(!sliced.items.length)data=sliced;else{const ids=sliced.items.map(x=>x.id);const matches=await rows<Grant & {customer_state:string}>(d,`SELECT g.*,c.state customer_state FROM grants g JOIN licenses l ON l.id=g.license_id JOIN customers c ON c.id=l.customer_id WHERE g.license_id IN (${ids.map(()=>"?").join(",")}) ORDER BY g.product`,...ids);data={...sliced,items:sliced.items.map(l=>({...l,grants:matches.filter(g=>g.license_id===l.id).map(g=>grantView(g,g.customer_state))}))}}}
+ else if(res==="licenses"&&parts.length===2){if(u.search)invalid();data=await licenseView(d,await getLicense(d,id(i)))}
+ else if(res==="licenses"&&sub==="activations"&&parts.length===3){let l=id(i);await getLicense(d,l);let p=pageParams(u,["product"],"activations:"+l),f=p.filters[0]===null?null:product(p.filters[0]);data=page(await rows<Activation>(d,`SELECT ${activationFields} FROM activations WHERE license_id=? AND (? IS NULL OR product=?) AND (? IS NULL OR id>?) ORDER BY id LIMIT ?`,l,f,f,p.pos,p.pos,p.limit+1),p)}
+ else if(res==="policies"&&parts.length===1){if(u.search)invalid();data={items:await rows<Policy>(d,"SELECT * FROM product_policy ORDER BY product")}}
+ else if(res==="releases"&&parts.length===1){
+  const p=pageParams(u,[],"releases");
+  const list=page(await rows<Release>(d,"SELECT * FROM releases WHERE id>? ORDER BY id LIMIT ?",p.pos??"",p.limit+1),p);
+  data={...list,items:list.items.map(releaseView)};
+ }
+ else if(res==="releases"&&i==="control"&&parts.length===2){
+  if(u.search)invalid();
+  const day=Math.floor(now()/86400);
+  data={...await releaseControl(d),can_manage:a.role==="owner",reserved_bytes:await reserved(d),storage_limit:storageCap,day,
+   daily_limits:{sessions:sessionDaily,reads:readDaily},
+   usage:await first(d,"SELECT sessions,reads,authorized_bytes FROM download_usage WHERE day=?",day)
+    ?? {sessions:0,reads:0,authorized_bytes:0}};
+ }
+ else if(res==="releases"&&sub==="downloads"&&parts.length===3){
+  requireRole(a,"owner");
+  const release=await releaseRecord(d,i),p=pageParams(u,[],"downloads:"+release.id);
+  data=page(await rows<{id:string;at:number}>(d,
+   "SELECT id,at,license_id,offset,bytes,deadline,ended_at,outcome FROM download_events WHERE release_id=? AND (at<? OR (at=? AND id<?)) ORDER BY at DESC,id DESC LIMIT ?",
+   release.id,p.at??4102444800,p.at,p.pos,p.limit+1),p);
+ }
+ else if(res==="audit"&&parts.length===1){requireRole(a,"owner");let p=pageParams(u,["scope_id"],"audit"),f=p.filters[0];if(f!==null&&f!=="release-control"&&!PRODUCTS.includes(f as Product))id(f);data=page(await rows<{id:string;at:number}>(d,"SELECT id,at,actor,action,scope_id,reason,request_id FROM admin_audit WHERE (? IS NULL OR scope_id=?) AND (? IS NULL OR at<? OR (at=? AND id<?)) ORDER BY at DESC,id DESC LIMIT ?",f,f,p.at,p.at,p.at,p.pos,p.limit+1),p)}
+ else return notFound();
+ return response(data,200,rid)
+}
+export type Mutation={status:number;result:unknown;scope:string;action:string;before:unknown;after:unknown;statements:D1PreparedStatement[];secret:boolean};
+async function prepare(d:DB,e:Env,a:Identity,method:string,parts:string[],o:Obj):Promise<Mutation>{
+ const [res,i,op,pcode]=parts,t=now();let base={status:200,secret:false,statements:[] as D1PreparedStatement[],before:null as unknown,after:null as unknown};let stmt=base.statements;
+ if(res==="customers"&&parts.length===1&&method==="POST"){requireRole(a,"support");exact(o,["reference","email"]);let c:Customer={id:uuid(),reference:reference(o.reference),email:email(o.email),state:"active",revision:1};stmt.push(q(d,"INSERT INTO customers VALUES(?,?,?,?,?)",c.id,c.reference,c.email,c.state,c.revision));return {...base,status:201,scope:c.id,action:"customer.create",result:c,after:{...c,email:null}}}
+ if(res==="customers"&&parts.length===2&&method==="PATCH"){requireRole(a,"support");exact(o,["email","state","expected_revision"]);let c=await customer(d,id(i));expected(o,c.revision);if(o.state!=="active"&&o.state!=="disabled")invalid();if(o.state!==c.state)requireRole(a,"owner");let n:Customer={...c,email:email(o.email),state:o.state,revision:c.revision+1};stmt.push(q(d,"UPDATE customers SET email=?,state=?,revision=? WHERE id=?",n.email,n.state,n.revision,c.id));return {...base,scope:c.id,action:"customer.update",result:n,before:{...c,email:null},after:{...n,email:null}}}
+ if(res==="licenses"&&parts.length===1&&method==="POST"){requireRole(a,"owner");exact(o,["customer_id","grants"]);let c=await customer(d,id(o.customer_id));if(c.state!=="active")conflict("Customer disabled.");if(!Array.isArray(o.grants)||o.grants.length<1||o.grants.length>2)invalid();let gs=o.grants.map(v=>grantInput(v));if(new Set(gs.map(g=>g.product)).size!==gs.length)invalid();let l:License={id:uuid(),customer_id:c.id,revision:1,created_at:t},key="AP1-"+rand(24);
+ stmt.push(q(d,"INSERT INTO licenses VALUES(?,?,?,?,?,?)",l.id,l.customer_id,await codeDigest(e,key),e.PEPPER_ID,l.revision,l.created_at));let grants=gs.map(g=>({...g,license_id:l.id,state:"active" as const,epoch:1}));for(let g of grants)stmt.push(q(d,"INSERT INTO grants VALUES(?,?,?,?,?,?,?)",l.id,g.product,g.state,g.expires_at,g.features,g.max_devices,g.epoch));
+ let view={...l,grants:grants.sort((x,y)=>x.product.localeCompare(y.product)).map(g=>grantView(g,c.state))};return {...base,status:201,secret:true,scope:l.id,action:"license.create",result:{license:view,license_key:key},after:view}}
+ if(res==="licenses"&&parts.length===3&&op==="rotate-key"&&method==="POST"){requireRole(a,"owner");exact(o,["expected_revision"]);let l=await getLicense(d,id(i));expected(o,l.revision);let key="AP1-"+rand(24),view=await licenseView(d,l),next={...view,revision:l.revision+1};stmt.push(q(d,"UPDATE licenses SET digest=?,pepper_id=?,revision=? WHERE id=?",await codeDigest(e,key),e.PEPPER_ID,next.revision,l.id));return {...base,secret:true,scope:l.id,action:"license.rotate",result:{license:next,license_key:key},before:view,after:next}}
+ if(res==="licenses"&&parts.length===4&&op==="grants"&&method==="PATCH"){requireRole(a,"owner");exact(o,["state","expires_at","features","max_devices","expected_revision"]);let l=await getLicense(d,id(i)),p=product(pcode);expected(o,l.revision);if(o.state!=="active"&&o.state!=="revoked")invalid();let current=await grantRows(d,l.id),old=current.find(g=>g.product===p),g=grantInput({product:p,expires_at:o.expires_at,features:o.features,max_devices:o.max_devices},o.state==="revoked"?old:undefined);
+ let n=await first<{n:number}>(d,"SELECT count(*) n FROM activations WHERE license_id=? AND product=? AND state='active'",l.id,p);if(n!.n>g.max_devices)conflict("Reset excess activation slots first.");let next:Grant={...g,license_id:l.id,state:o.state,epoch:(old?.epoch??0)+1};stmt.push(q(d,"INSERT INTO grants VALUES(?,?,?,?,?,?,?) ON CONFLICT(license_id,product) DO UPDATE SET state=excluded.state,expires_at=excluded.expires_at,features=excluded.features,max_devices=excluded.max_devices,epoch=excluded.epoch",l.id,p,next.state,next.expires_at,next.features,next.max_devices,next.epoch),q(d,"UPDATE licenses SET revision=revision+1 WHERE id=?",l.id));let c=await customer(d,l.customer_id),view={...l,revision:l.revision+1,grants:[...current.filter(x=>x.product!==p),next].sort((x,y)=>x.product.localeCompare(y.product)).map(x=>grantView(x,c.state))};return {...base,scope:l.id,action:"grant.update",result:view,before:{...l,grants:current.map(x=>grantView(x,c.state))},after:view}}
+ if(res==="activations"&&parts.length===3&&op==="reset"&&method==="POST"){requireRole(a,"support");exact(o,["expected_revision"]);let b=await getActivation(d,id(i));expected(o,b.revision);if(b.state==="retired")conflict("Activation already retired.");let n:Activation={...b,state:"retired",revision:b.revision+1};stmt.push(q(d,"UPDATE activations SET state='retired',revision=revision+1 WHERE id=?",b.id),q(d,"UPDATE grants SET epoch=epoch+1 WHERE license_id=? AND product=?",b.license_id,b.product),q(d,"UPDATE licenses SET revision=revision+1 WHERE id=?",b.license_id));return {...base,scope:b.id,action:"activation.reset",result:n,before:b,after:n}}
+ if(res==="policies"&&parts.length===2&&method==="PATCH"){requireRole(a,"owner");exact(o,["min_build","expected_revision"]);let p=product(i),old=await getPolicy(d,p);expected(o,old.revision);let next={...old,min_build:int(o.min_build),revision:old.revision+1};stmt.push(q(d,"UPDATE product_policy SET min_build=?,revision=? WHERE product=?",next.min_build,next.revision,p));return {...base,scope:p,action:"policy.update",result:next,before:old,after:next}}
+ return notFound()
+}
+function minimumRole(method:string,parts:string[]):Role{if(method==="GET")return parts[0]==="audit"?"owner":"viewer";if(parts[0]==="customers"||parts[0]==="activations")return "support";return "owner"}
+async function mutate(req:Request,e:Env,a:Identity,d:DB,parts:string[],rid:string){
+ const {raw,data}=await readBody(req,16384),{reason:suppliedReason,...o}=obj(data),why=reason(suppliedReason),iid=id(req.headers.get("Idempotency-Key")),path=new URL(req.url).pathname,digest=await hash(bytes(raw));requireRole(a,minimumRole(req.method,parts));
+ for(let n=0;n<4;n++){
+  let rev=await revision(d),old=await first<{method:string;path:string;digest:string;expires_at:number;status:number;response:string|null}>(d,"SELECT method,path,digest,expires_at,status,response FROM admin_idempotency WHERE actor=? AND id=?",a.actor,iid);
+  if(old&&old.expires_at>now()){if(old.method!==req.method||old.path!==path||old.digest!==digest)conflict("Idempotency key reused.");if(old.response===null)conflict("Key already issued. Rotate the key to recover.");return response(JSON.parse(old.response!),old.status,rid)}
+  let m=parts[0]==="releases"?await prepareRelease(d,e,req.method,parts,o):await prepare(d,e,a,req.method,parts,o);
+  let statements=[...m.statements,q(d,"INSERT INTO admin_audit VALUES(?,?,?,?,?,?,?,?,?)",uuid(),now(),a.actor,m.action,m.scope,why,rid,m.before===null?null:JSON.stringify(m.before),m.after===null?null:JSON.stringify(m.after)),q(d,"DELETE FROM admin_idempotency WHERE actor=? AND id=? AND expires_at<=?",a.actor,iid,now()),q(d,"INSERT INTO admin_idempotency VALUES(?,?,?,?,?,?,?,?)",a.actor,iid,req.method,path,digest,now()+86400,m.status,m.secret?null:JSON.stringify(m.result))];
+  try{await commit(d,rev,statements)}catch(err){if(await revision(d)!==rev)continue;let msg=String(err);if(/UNIQUE constraint failed/i.test(msg))return conflict("Unique value already exists.");return unavailable()}
+  return response(m.result,m.status,rid)
+ }
+ return conflict("Concurrent change; retry.")
+}
+export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,assets?:Record<string,{body:string;type:string}>){const rid=uuid();let actor:string|undefined;try{let u=new URL(req.url);if(u.origin!==e.ADMIN_ORIGIN)return forbidden();
+ if(u.pathname==="/whoami"&&auth===authenticate){checkMethod(req,["GET"]);if(u.search)invalid();let s=await accessSubject(req,e);return response({iss:s.iss,sub:s.sub},200,rid)}
+ const a=await auth(req,e);actor=a.actor;
+ if(assets&&Object.hasOwn(assets,u.pathname)){checkMethod(req,["GET"]);const asset=assets[u.pathname];return new Response(asset.body,{headers:{"Content-Type":asset.type,"Cache-Control":"no-store","X-Request-Id":rid,"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}})}
+ if(!u.pathname.startsWith("/admin/v1/"))return notFound();const parts=u.pathname.slice(10).split("/");if(parts.some(x=>!x))return notFound();let [r,i,op,pc]=parts;let methods:string[]=[];
+ if(r==="releases"&&parts.length===1)methods=["GET","POST"];
+ else if(r==="releases"&&i==="control"&&parts.length===2)methods=["GET","PATCH"];
+ else if(r==="releases"&&parts.length===2)methods=["PATCH"];
+ else if(r==="releases"&&op==="downloads"&&parts.length===3)methods=["GET"];
+ else if(r==="releases"&&op==="seal"&&parts.length===3)methods=["PATCH"];
+ else if(r==="customers"&&parts.length===1||r==="licenses"&&parts.length===1)methods=["GET","POST"];
+ else if(r==="customers"&&parts.length===2)methods=["GET","PATCH"];
+ else if(r==="licenses"&&parts.length===2||r==="licenses"&&op==="activations"&&parts.length===3||r==="policies"&&parts.length===1||r==="audit"&&parts.length===1)methods=["GET"];
+ else if(r==="licenses"&&op==="rotate-key"&&parts.length===3||r==="activations"&&op==="reset"&&parts.length===3)methods=["POST"];
+ else if(r==="licenses"&&op==="grants"&&parts.length===4||r==="policies"&&parts.length===2)methods=["PATCH"];
+ else return notFound();
+ checkMethod(req,methods);let d=db(e);if(req.method==="GET")return await read(req,a,d,parts,rid);if(u.search)invalid();if(req.headers.get("Origin")!==e.ADMIN_ORIGIN||req.headers.get("X-Apology-CSRF")!=="1")return forbidden();return await mutate(req,e,a,d,parts,rid)
+ }catch(err){return errorResponse(err,rid)}finally{console.log(JSON.stringify({request_id:rid,actor:actor??"unauthenticated",method:req.method,area:"admin"}))}
+}
