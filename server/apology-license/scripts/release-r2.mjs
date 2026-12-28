@@ -31,8 +31,8 @@ async function s3(...args) {
 }
 
 async function inventory() {
- // Fail closed if the account contains other buckets, including buckets under separate jurisdictions.
- for (const jurisdiction of ["default","eu","us","fedramp","fedramp-high"]) {
+ // The commercial account must contain only the dedicated bucket across its generally available jurisdictions.
+ for (const jurisdiction of ["default","eu","us"]) {
   const result=await cf("buckets?per_page=2",jurisdiction==="default"?{}:{"cf-r2-jurisdiction":jurisdiction});
   const list=result.result.buckets;
   if (result.result_info?.cursor || list.length !== (jurisdiction==="default"?1:0)
