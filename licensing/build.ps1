@@ -1,0 +1,52 @@
+[CmdletBinding()]
+param([switch]$LibraryOnly)
+
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $repo 'scripts/BuildEnvironment.ps1')
+Set-ApologyBuildEnvironment
+
+$deps = Join-Path $repo '.local/licensing-deps'
+$out = Join-Path $repo 'build/licensing'
+New-Item -ItemType Directory -Path $deps, $out -Force | Out-Null
+
+function Restore-Dependency($Url, $Name, $Sha256) {
+    $file = Join-Path $deps $Name
+    if (!(Test-Path -LiteralPath $file)) {
+        $part = "$file.download"
+        & curl.exe --fail --silent --show-error --location $Url --output $part
+        if ($LASTEXITCODE) { throw "Download failed for $Name" }
+        if ((Get-FileHash -LiteralPath $part).Hash -ne $Sha256) { throw "Unexpected checksum for $Name" }
+        Move-Item -LiteralPath $part -Destination $file -Force
+    }
+    if ((Get-FileHash -LiteralPath $file).Hash -ne $Sha256) { throw "Unexpected checksum for $file" }
+    return $file
+}
+
+$null = Restore-Dependency 'https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp' 'json.hpp' 'AAF127C04CB31C406E5B04A63F1AE89369FCCDE6D8FA7CDDA1ED4F32DFC5DE63'
+$sodiumZip = Restore-Dependency 'https://download.libsodium.org/libsodium/releases/libsodium-1.0.23-msvc.zip' 'sodium.zip' '99500269599821142EC2391EE5B455C3B2A376B22A8230A5BA7E0DA5443E5669'
+$sodium = Join-Path $deps 'libsodium'
+$sodiumLib = Join-Path $sodium 'x64/Release/v143/static/libsodium.lib'
+& tar.exe -xf $sodiumZip -C $deps 'libsodium/include' 'libsodium/x64/Release/v143/static/libsodium.lib'
+if ($LASTEXITCODE) { throw 'libsodium extraction failed' }
+
+$include = Join-Path $PSScriptRoot 'include'
+$source = Join-Path $PSScriptRoot 'src'
+$flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', '/MT',
+           '/DSODIUM_STATIC', "/I$include", "/external:I$deps", "/external:W0", "/I$sodium/include")
+$objects = @('client.obj', 'protocol.obj', 'windows.obj')
+Push-Location $out
+try {
+    & cl.exe @flags /c "$source/client.cpp" "$source/protocol.cpp" "$source/windows.cpp"
+    if ($LASTEXITCODE) { throw 'Licensing compilation failed' }
+    & lib.exe /nologo /OUT:apology-licensing.lib @objects $sodiumLib
+    if ($LASTEXITCODE) { throw 'Licensing library creation failed' }
+    if (!$LibraryOnly) {
+        & cl.exe @flags "$PSScriptRoot/tests/stand.cpp" /Fe:apology-license-stand.exe /link /INCREMENTAL:NO apology-licensing.lib bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib
+        if ($LASTEXITCODE) { throw 'Licensing stand build failed' }
+    }
+} finally {
+    Pop-Location
+}
+
+Write-Host "Licensing build output at $out"
