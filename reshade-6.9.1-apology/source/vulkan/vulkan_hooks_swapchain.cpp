@@ -7,9 +7,9 @@
 #include "vulkan_impl_device.hpp"
 #include "vulkan_impl_command_queue.hpp"
 #include "vulkan_impl_swapchain.hpp"
+#include "apology_rights.hpp"
 #if APOLOGY_FRAME_GENERATION
 #include "apology_frame_generation.hpp"
-#include "apology_rights.hpp"
 #endif
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
@@ -45,13 +45,7 @@ namespace
 	bool is_apology_surface(HWND window)
 	{
 #ifdef _WIN32
-		static const bool is_apology = [] {
-			const auto &path = g_target_executable_path;
-			const auto client = path.parent_path();
-			return _wcsicmp(path.filename().c_str(), L"HD-Player.exe") == 0 &&
-				_wcsicmp(client.filename().c_str(), L"Client") == 0 &&
-				_wcsicmp(client.parent_path().filename().c_str(), L"XANTARES") == 0;
-		}();
+		static const bool is_apology = reshade::apology_rights::is_client_renderer(g_target_executable_path);
 		return is_apology && window != nullptr;
 #else
 		return false;

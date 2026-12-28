@@ -12,6 +12,10 @@ Set-ApologyBuildEnvironment -Qt
 $env:INCLUDE = "$env:INCLUDE;$out"
 $env:QT_QPA_PLATFORM = if ($TestName -eq 'crosshair-layer-smoke') { 'windows' } else { 'offscreen' }
 $env:QT_PLUGIN_PATH = Join-Path $env:APOLOGY_QT_ROOT 'plugins'
+if ($TestName -eq 'input-response-smoke' -and !$env:APOLOGY_TEST_RENDERER) {
+    . "$root\scripts\ClientRoot.ps1"
+    $env:APOLOGY_TEST_RENDERER = Join-Path (Get-ApologyClientRoot) 'HD-Player.exe'
+}
 Push-Location $out
 try {
     $inputs = @($test)

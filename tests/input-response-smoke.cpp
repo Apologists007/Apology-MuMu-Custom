@@ -10,7 +10,7 @@
 using namespace input_response;
 
 static int checkNativeTimings() {
-    const auto path=QString(qEnvironmentVariable("ProgramData")+"/XANTARES/Client/HD-Player.exe").toStdWString();
+    const auto path=qEnvironmentVariable("APOLOGY_TEST_RENDERER").toStdWString();
     const cpuopt::Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
     if (!file) return 1;
     const cpuopt::Handle mapping(CreateFileMappingW(file.get(),nullptr,PAGE_READONLY|SEC_IMAGE,0,0,nullptr));

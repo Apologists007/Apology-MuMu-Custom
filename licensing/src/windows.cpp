@@ -281,7 +281,7 @@ std::filesystem::path profile_path(Environment env, std::string_view profile)
     std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> cleanup(local, CoTaskMemFree);
     require(SUCCEEDED(status), Status::storage_error);
     const std::filesystem::path home(local);
-    if (env == Environment::test) return home / L"XantaresSettingsLab" / L"LicensingTests" / widen(profile);
+    if (env == Environment::test) return home / L"Apology" / L"LicensingTests" / widen(profile);
     return home / L"Apology" / L"Licensing" / widen(audience(env)) / widen(profile);
 }
 

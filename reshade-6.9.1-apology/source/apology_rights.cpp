@@ -4,7 +4,6 @@
 #include <Windows.h>
 #include <filesystem>
 #include <process.h>
-#include <string_view>
 
 extern std::filesystem::path g_target_executable_path;
 
@@ -28,12 +27,8 @@ unsigned __stdcall check_online_rights(void *module)
 
 void start() noexcept
 {
-    // ReShade is a shared layer. Only the XANTARES renderer needs a license worker.
-    const auto &path = g_target_executable_path.native();
-    constexpr std::wstring_view renderer = LR"(\XANTARES\Client\HD-Player.exe)";
-    if (path.size() < renderer.size() ||
-        _wcsicmp(path.c_str() + path.size() - renderer.size(), renderer.data()) != 0 ||
-        started.exchange(true))
+    // ReShade is a shared layer. Only the Apology client renderer needs a license worker.
+    if (!is_client_renderer(g_target_executable_path) || started.exchange(true))
         return;
 
     // Keep the module resident for this renderer process while the worker is alive.

@@ -38,7 +38,7 @@ public:
             const auto widgets=window->findChildren<QWidget *>();
             for (auto *widget : widgets) {
                 const auto name=widget->objectName();
-                if (name=="ApologyResolutionPanel" || name=="XanCrosshairProfiles" ||
+                if (name=="ApologyResolutionPanel" || name=="ApologyCrosshairProfiles" ||
                     name=="QuickBindRow" || name=="SettingsNavCpuOptimization" ||
                     name=="ApologyCpuOptimization" || name=="ApologyAppearance")
                     widget->setEnabled(allowed);

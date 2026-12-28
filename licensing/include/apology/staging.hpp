@@ -1,6 +1,7 @@
 #pragma once
 
 #include "licensing.hpp"
+#include "windows_build.h"
 
 namespace apology::licensing {
 
@@ -9,7 +10,7 @@ inline Config staging_config(bool online)
 {
     Config config;
     config.environment = Environment::staging;
-    config.build = 101;
+    config.build = APOLOGY_WINDOWS_BUILD;
     config.root_kid = "root-staging-01";
     config.root_public_key = "8aTgIiwplkyhVOYUMSgQCGTyWTzxA2R1Aw2hM8Of4EA";
     config.embedded_keyset =

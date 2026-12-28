@@ -23,7 +23,9 @@ try {
     }
     & cl.exe /nologo /utf-8 /std:c++17 /EHsc /MT /O2 "/I$root/licensing/include" /c "$PSScriptRoot\license.cpp"
     if ($LASTEXITCODE) { throw 'Capture license check compilation failed' }
-    & cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /MT /O2 /W3 /DNDEBUG "/I$out" "$PSScriptRoot\worker.c" license.obj "$root/build/licensing/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib /Fe:ApologyCapture.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE /MANIFEST:EMBED "/MANIFESTINPUT:$PSScriptRoot\wcap\wcap.manifest"
+    & rc.exe /nologo /d APOLOGY_CAPTURE /fo ApologyCapture.res "$root\src\apology_version.rc"
+    if ($LASTEXITCODE) { throw 'Apology Capture version resource compilation failed' }
+    & cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /MT /O2 /W3 /DNDEBUG "/I$out" "$PSScriptRoot\worker.c" license.obj ApologyCapture.res "$root/build/licensing/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib /Fe:ApologyCapture.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE /MANIFEST:EMBED "/MANIFESTINPUT:$PSScriptRoot\wcap\wcap.manifest"
     if ($LASTEXITCODE) { throw 'Capture worker compilation failed' }
 
 } finally {

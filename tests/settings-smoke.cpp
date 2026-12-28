@@ -34,9 +34,9 @@ int main(int argc, char **argv) {
     page.show();
     app.processEvents();
 
-    auto *panel = page.findChild<QWidget *>("XanResolutionPanel");
+    auto *panel = page.findChild<QWidget *>("ApologyResolutionPanel");
     if (!panel || !panel->isVisible() || nativeDpi.isVisible()) return 1;
-    auto *row = panel->findChild<QWidget *>("XanAndroidDensity");
+    auto *row = panel->findChild<QWidget *>("ApologyAndroidDensity");
     if (!row) return 2;
     auto *custom = row->findChild<QLineEdit *>("CustomDensity");
     auto *apply = row->findChild<QPushButton *>("ApplyDensity");

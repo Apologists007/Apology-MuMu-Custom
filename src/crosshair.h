@@ -66,7 +66,7 @@ public:
                       reticle::Layer &layer, std::function<int(const QJsonObject &)> rendererCheck={})
         : QWidget(content), exportButton(nativeExport), importButton(nativeImport),
           applyButton(nativeApply), settings(profileFile(), QSettings::IniFormat), layer(layer), rendererCheck(std::move(rendererCheck)) {
-        setObjectName("XanCrosshairProfiles");
+        setObjectName("ApologyCrosshairProfiles");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(6);

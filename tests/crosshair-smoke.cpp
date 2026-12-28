@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
     page.show();
     app.processEvents();
 
-    auto *gallery = content->findChild<QWidget *>("XanCrosshairProfiles");
+    auto *gallery = content->findChild<QWidget *>("ApologyCrosshairProfiles");
     if (!gallery || !gallery->isVisible() || editor->isVisible()) return 2;
     auto *add = gallery->findChild<QPushButton *>("AddCrosshairProfile");
     auto *back = gallery->findChild<QPushButton *>("BackToCrosshairGallery");
@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
     if (!add->isVisible() || editor->isVisible()) return 12;
     page.resize(360, 420);
     app.processEvents();
-    const auto galleries = content->findChildren<QWidget *>("XanCrosshairProfiles");
+    const auto galleries = content->findChildren<QWidget *>("ApologyCrosshairProfiles");
     if (galleries.size()!=1 || visibleTools("ApplyCrosshairProfile").size()!=4) return 13;
     puts("OK: gallery by default, apply through native controls, open editor, save, delete, back and reopen.");
     return 0;
