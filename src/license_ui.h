@@ -1,7 +1,7 @@
 #pragma once
 
 #include <apology/rights.hpp>
-#include <apology/staging.hpp>
+#include <apology/licensing.hpp>
 #include "dragon.h"
 #include "gothic_style.h"
 #include <QApplication>
@@ -29,7 +29,7 @@ public:
 
     explicit ApologyLicense(QObject *parent) : QObject(parent) {
         initialization = std::async(std::launch::async, [] {
-            Client client(apology::licensing::staging_config(true));
+            Client client(apology::licensing::windows_release_config());
             auto online = client.refresh_for_launch().get();
             auto details = online.checked_at ? online : client.check_features();
             return Startup{std::move(client), std::move(online), std::move(details)};

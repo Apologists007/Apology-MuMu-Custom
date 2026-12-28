@@ -1,6 +1,12 @@
 #include "internal.hpp"
 #include "apology/rights.hpp"
 
+#ifdef APOLOGY_PRODUCTION_LICENSE
+#include "apology_production_license.hpp"
+#else
+#include "apology/staging.hpp"
+#endif
+
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -502,6 +508,22 @@ private:
 };
 
 } // namespace
+
+Config windows_release_config()
+{
+#ifdef APOLOGY_PRODUCTION_LICENSE
+    Config config;
+    config.environment = Environment::production;
+    config.build = APOLOGY_WINDOWS_BUILD;
+    config.root_kid = production_root_kid;
+    config.root_public_key = production_root_public_key;
+    config.embedded_keyset = production_keyset;
+    config.transport = make_https_transport(production_origin);
+    return config;
+#else
+    return staging_config(true);
+#endif
+}
 
 std::shared_ptr<Transport> make_https_transport(const std::wstring& origin)
 {

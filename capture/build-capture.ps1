@@ -1,14 +1,14 @@
 [CmdletBinding()]
-param([switch]$WorkerOnly, [string]$Obfuscator)
+param([switch]$WorkerOnly, [string]$Obfuscator, [string]$ProductionLicenseConfig)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$WorkerOnly) {
-    & "$root\build.ps1" -Obfuscator $Obfuscator
+    & "$root\build.ps1" -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
     Copy-Item -LiteralPath "$root\build\ApologyPlugin.dll" -Destination "$root\build\capture"
     return
 }
-& "$root\licensing\build.ps1" -LibraryOnly -Obfuscator $Obfuscator
+& "$root\licensing\build.ps1" -LibraryOnly -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
 . "$root\scripts\BuildEnvironment.ps1"
 Set-ApologyBuildEnvironment
 $out = "$root\build\capture"

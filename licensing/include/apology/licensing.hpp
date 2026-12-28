@@ -86,6 +86,9 @@ struct Config {
     bool test_software_key = false;              // Accepted only for Environment::test.
 };
 
+// Build-selected trust parameters for the Windows release components.
+Config windows_release_config();
+
 class Client {
 public:
     explicit Client(Config config);

@@ -805,17 +805,23 @@ void backend_session()
     const auto configured_aud = settings.at("aud").get<std::string>();
     const bool local = configured_aud == audience(Environment::test);
     config.environment = local ? Environment::test : Environment::staging;
-    test(configured_aud == audience(config.environment), "backend stand only supports test and staging");
-    config.build = settings.at("build").get<std::uint32_t>();
-    config.root_kid = settings.at("root_kid").get<std::string>();
-    config.root_public_key = settings.at("root_public_key").get<std::string>();
-    config.embedded_keyset = settings.at("keyset").get<std::string>();
+    if (configured_aud == audience(Environment::production)) {
+        config = windows_release_config();
+        test(config.environment == Environment::production, "build the stand with the production config");
+    }
+    test(configured_aud == audience(config.environment), "unexpected backend audience");
+    if (config.environment != Environment::production) {
+        config.build = settings.at("build").get<std::uint32_t>();
+        config.root_kid = settings.at("root_kid").get<std::string>();
+        config.root_public_key = settings.at("root_public_key").get<std::string>();
+        config.embedded_keyset = settings.at("keyset").get<std::string>();
+    }
     const auto clock = std::make_shared<BackendClock>();
     if (local) {
         config.test_clock = clock;
         config.test_software_key = settings.value("software_key", false);
         config.transport = std::make_shared<BackendRelay>();
-    } else {
+    } else if (config.environment == Environment::staging) {
         const auto origin = settings.at("license_origin").get<std::string>();
         config.transport = make_https_transport(std::wstring(origin.begin(), origin.end()));
     }
@@ -834,6 +840,7 @@ void backend_session()
         Result result(Status::invalid_input);
         if (action == "activate") result = client.activate(command.at("license_key").get<std::string>()).get();
         else if (action == "refresh") result = client.refresh().get();
+        else if (action == "launch") result = client.refresh_for_launch().get();
         else if (action == "check") {
             if (local && command.value("expire", false)) clock->offset = 7 * 24 * 60 * 60 * 1000LL;
             result = client.check(command.value("capture", false) ? Feature::capture : Feature::core);

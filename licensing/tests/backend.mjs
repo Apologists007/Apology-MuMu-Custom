@@ -8,11 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const stand = fileURLToPath(new URL('../../build/licensing-test/apology-license-stand.exe', import.meta.url));
 const [mode, source, providerFlag, ...extra] = process.argv.slice(2);
-const stage = mode === '--staging';
+const environment = mode === '--production' ? 'prod' : 'staging';
+const remote = ['--staging', '--production'].includes(mode);
 const softwareKey = providerFlag === '--software-key';
-assert.ok(['--local', '--staging'].includes(mode) && source && !extra.length &&
-  (providerFlag === undefined || (!stage && softwareKey)),
-  'Usage: node backend.mjs --local SERVER_DIR [--software-key] | --staging CLIENT_PUBLIC_JSON');
+assert.ok((mode === '--local' || remote) && source && !extra.length &&
+  (providerFlag === undefined || (!remote && softwareKey)),
+  'Usage: node backend.mjs --local SERVER_DIR [--software-key] | --staging CLIENT_PUBLIC_JSON | --production CLIENT_PUBLIC_JSON');
 const windows = 'apology.windows';
 const pass = message => console.log(`PASS ${message}`);
 
@@ -30,15 +31,18 @@ async function localBackend(serverDir) {
   };
 }
 
-function stagingBackend(publicFile) {
+function remoteBackend(publicFile) {
   const config = JSON.parse(readFileSync(publicFile, 'utf8'));
-  assert.equal(config.aud, 'apology.license.staging');
+  assert.equal(config.aud, 'apology.license.' + environment);
   const origin = new URL(config.license_origin).origin;
-  assert.match(origin, /^https:\/\/apology-license-staging\.[a-z0-9-]+\.workers\.dev$/);
-  const adminOrigin = origin.replace('apology-license-staging.', 'apology-admin-staging.');
-  const { APOLOGY_STAGING_ACCESS_COOKIE: session } = process.env;
-  assert.ok(session, 'Provide an authorized Cloudflare Access session via APOLOGY_STAGING_ACCESS_COOKIE');
-  delete process.env.APOLOGY_STAGING_ACCESS_COOKIE;
+  const host = new URL(origin).hostname;
+  assert.ok(origin.startsWith('https://') && /^apology-license-(staging|prod)\.[a-z0-9-]+\.workers\.dev$/.test(host) &&
+    host.startsWith('apology-license-' + environment + '.') && origin === config.license_origin);
+  const adminOrigin = origin.replace('apology-license-', 'apology-admin-');
+  const sessionVariable = environment === 'prod' ? 'APOLOGY_PRODUCTION_ACCESS_COOKIE' : 'APOLOGY_STAGING_ACCESS_COOKIE';
+  const session = process.env[sessionVariable];
+  assert.ok(session, 'Provide an authorized Cloudflare Access session via ' + sessionVariable);
+  delete process.env[sessionVariable];
   return {
     config, origin, adminOrigin,
     adminFetch: (url, options) => fetch(url, {
@@ -67,7 +71,7 @@ function startStand(backend) {
       assert.ok(!line.done, 'Windows stand ended without a result');
       const message = JSON.parse(line.value);
       if (!message.route) return message;
-      assert.ok(!stage && ['/v1/keyset', '/v1/challenges', '/v1/exchanges'].includes(message.route));
+      assert.ok(!remote && ['/v1/keyset', '/v1/challenges', '/v1/exchanges'].includes(message.route));
       const method = message.route === '/v1/keyset' ? 'GET' : 'POST';
       const response = await fetch(backend.origin + message.route, {
         method, headers: { 'Content-Type': 'application/json' }, redirect: 'manual',
@@ -100,7 +104,7 @@ function startStand(backend) {
   };
 }
 
-const backend = stage ? stagingBackend(resolve(source)) : await localBackend(resolve(source));
+const backend = remote ? remoteBackend(resolve(source)) : await localBackend(resolve(source));
 const admin = async (path, method = 'GET', body, expected = 200) => {
   const reply = await backend.adminFetch(backend.adminOrigin + '/admin/v1' + path, {
     method, headers: { Origin: backend.adminOrigin, 'X-Apology-CSRF': '1',
@@ -115,7 +119,7 @@ const admin = async (path, method = 'GET', body, expected = 200) => {
   return result;
 };
 const standProcess = startStand(backend);
-const grant = { features: ['win.core'], expires_at: null, max_devices: 1 };
+const grant = { features: ['win.core'], expires_at: environment === 'prod' ? Math.floor(Date.now() / 1000) + 1800 : null, max_devices: 1 };
 const allowed = 0, denied = 1, featureMissing = 2, expired = 3, serverError = 13;
 const check = async (action, status, code, options = {}) => {
   const reply = await standProcess.command({ action, ...options });
@@ -126,13 +130,14 @@ const check = async (action, status, code, options = {}) => {
 
 let license, customer;
 try {
-  if (stage) {
+  if (remote) {
     const keyset = await fetch(`${backend.origin}/v1/keyset`, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
     assert.equal(keyset.status, 200, 'Public keyset is available without Access');
-    assert.equal((await keyset.json()).keyset, backend.config.keyset, 'Published staging keyset matches the client config');
+    assert.equal((await keyset.json()).keyset, backend.config.keyset, 'Published keyset matches the client config');
     for (const path of ['/', '/app.js', '/admin/v1/customers']) {
       const reply = await fetch(backend.adminOrigin + path, { redirect: 'manual', signal: AbortSignal.timeout(15000) });
-      assert.ok([302, 303, 307, 401, 403].includes(reply.status), `Access must protect ${path}`);
+      const allowedStatuses = environment === 'prod' ? [302, 303, 307] : [302, 303, 307, 401, 403];
+      assert.ok(allowedStatuses.includes(reply.status), `Access must protect ${path}`);
       if (reply.status < 400) {
         const location = new URL(reply.headers.get('Location') ?? '/', backend.adminOrigin);
         assert.ok(location.hostname.endsWith('.cloudflareaccess.com') || location.pathname.startsWith('/cdn-cgi/access/'));
@@ -140,7 +145,7 @@ try {
     }
     const panel = await backend.adminFetch(backend.adminOrigin + '/', { method: 'GET' });
     assert.equal(panel.status, 200, 'Panel available after Access login');
-    pass('public keyset and Access gate on the staging panel, assets and API');
+    pass('public keyset and Access gate on the panel, assets and API');
   }
   const { items } = await admin('/policies');
   const build = Math.max(100, items.find(item => item.product === windows).min_build);
@@ -153,9 +158,9 @@ try {
   const activation = { license_key: issued.license_key };
   const first = await check('activate', allowed, null, activation);
   assert.ok(first.activation_id);
-  if (!stage) assert.ok(standProcess.replayed());
-  pass(stage ? 'CNG activation over WinHTTP TLS' : 'CNG activation and exact retry after lost D1 response');
-  assert.equal((await check('refresh', allowed)).activation_id, first.activation_id);
+  if (!remote) assert.ok(standProcess.replayed());
+  pass(remote ? 'CNG activation over WinHTTP TLS' : 'CNG activation and exact retry after lost D1 response');
+  assert.equal((await check('launch', allowed)).activation_id, first.activation_id);
   await check('check', allowed);
   await check('check', featureMissing, null, { capture: true });
   pass('refresh and offline DPAPI reopen, including unlicensed feature');
@@ -185,20 +190,29 @@ try {
   assert.ok(next.activation_id && next.activation_id !== first.activation_id);
   await check('check', allowed, null, { replacement: true });
   pass('device reset, retired-key rejection and activation on a new CNG key');
-  if (!stage) {
+  if (!remote) {
     await check('check', expired, null, { replacement: true, expire: true });
     pass('offline refusal after seven days with simulated elapsed time');
   }
 } finally {
   try {
-    if (stage && customer) {
-      const closed = await admin(`/customers/${customer.id}`, 'PATCH', { email: null, state: 'disabled',
-        expected_revision: customer.revision, reason: 'Close Windows interoperability test' });
-      assert.equal(closed.state, 'disabled');
-      pass('staging test customer disabled');
+    if (environment === 'prod' && license) {
+      await admin('/licenses/' + license.id + '/grants/' + windows, 'PATCH', {
+        ...grant, state: 'revoked', expected_revision: license.revision, reason: 'Close production interoperability test',
+      });
+      pass('production test grant revoked');
     }
   } finally {
-    try { await standProcess.close(); }
-    finally { await backend.close(); }
+    try {
+      if (remote && customer) {
+        const closed = await admin('/customers/' + customer.id, 'PATCH', { email: null, state: 'disabled',
+          expected_revision: customer.revision, reason: 'Close Windows interoperability test' });
+        assert.equal(closed.state, 'disabled');
+        pass('test customer disabled');
+      }
+    } finally {
+      try { await standProcess.close(); }
+      finally { await backend.close(); }
+    }
   }
 }

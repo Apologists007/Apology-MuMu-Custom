@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([switch]$HardwareMonitor, [string]$Obfuscator)
+param([switch]$HardwareMonitor, [string]$Obfuscator, [string]$ProductionLicenseConfig)
 
 $ErrorActionPreference = 'Stop'
-& "$PSScriptRoot/capture/build-capture.ps1" -WorkerOnly -Obfuscator $Obfuscator
-& "$PSScriptRoot/licensing/build.ps1" -LibraryOnly -DynamicCrt -Obfuscator $Obfuscator
+& "$PSScriptRoot/capture/build-capture.ps1" -WorkerOnly -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
+& "$PSScriptRoot/licensing/build.ps1" -LibraryOnly -DynamicCrt -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
 . "$PSScriptRoot\scripts\BuildEnvironment.ps1"
 Set-ApologyBuildEnvironment -Qt
 $out = Join-Path $PSScriptRoot 'build'

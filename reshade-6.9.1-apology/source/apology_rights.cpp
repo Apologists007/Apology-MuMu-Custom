@@ -1,6 +1,6 @@
 #include "apology_rights.hpp"
 #include <apology/rights.hpp>
-#include <apology/staging.hpp>
+#include <apology/licensing.hpp>
 #include <Windows.h>
 #include <filesystem>
 #include <process.h>
@@ -16,7 +16,7 @@ unsigned __stdcall check_online_rights(void *module)
 {
     using namespace ::apology::licensing;
     try {
-        const Client client(staging_config(true));
+        const Client client(windows_release_config());
         rights.publish(client.refresh_for_launch().get());
     } catch (...) {
         rights.publish(Result(Status::storage_error));
