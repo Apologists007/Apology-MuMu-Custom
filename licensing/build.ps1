@@ -7,7 +7,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Set-ApologyBuildEnvironment
 
 $deps = Join-Path $repo '.local/licensing-deps'
-$out = Join-Path $repo $(if ($DynamicCrt) { 'build/licensing-md' } else { 'build/licensing' })
+$out = Join-Path $repo $(if (!$LibraryOnly) { 'build/licensing-test' } elseif ($DynamicCrt) { 'build/licensing-md' } else { 'build/licensing' })
 New-Item -ItemType Directory -Path $deps, $out -Force | Out-Null
 
 function Restore-Dependency($Url, $Name, $Sha256) {
@@ -38,16 +38,18 @@ $source = Join-Path $PSScriptRoot 'src'
 $crt = if ($DynamicCrt) { '/MD' } else { '/MT' }
 $flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', $crt,
            '/DSODIUM_STATIC', "/I$include", "/external:I$deps", "/external:W0", "/I$sodium/include")
+if (!$LibraryOnly) { $flags += '/DAPOLOGY_LICENSE_TEST_BUILD' }
 $objects = @('client.obj', 'protocol.obj', 'windows.obj')
+$library = if ($LibraryOnly) { 'apology-licensing.lib' } else { 'apology-licensing-test.lib' }
 Push-Location $out
 try {
     & cl.exe @flags /c "$source/client.cpp" "$source/protocol.cpp" "$source/windows.cpp"
     if ($LASTEXITCODE) { throw 'Licensing compilation failed' }
-    & lib.exe /nologo /OUT:apology-licensing.lib @objects $sodiumLib
+    & lib.exe /nologo "/OUT:$library" @objects $sodiumLib
     if ($LASTEXITCODE) { throw 'Licensing library creation failed' }
     if (!$LibraryOnly) {
         $crtLink = if ($DynamicCrt) { '/NODEFAULTLIB:LIBCMT' } else { '/DEFAULTLIB:LIBCMT' }
-        & cl.exe @flags "$PSScriptRoot/tests/stand.cpp" /Fe:apology-license-stand.exe /link /INCREMENTAL:NO $crtLink apology-licensing.lib bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib
+        & cl.exe @flags "$PSScriptRoot/tests/stand.cpp" /Fe:apology-license-stand.exe /link /INCREMENTAL:NO $crtLink $library bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib
         if ($LASTEXITCODE) { throw 'Licensing stand build failed' }
     }
 } finally {

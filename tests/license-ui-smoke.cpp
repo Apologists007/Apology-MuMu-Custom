@@ -72,7 +72,7 @@ int main(int argc,char **argv) {
             refresh->click();
         }
         const bool active=status->text().contains(QStringLiteral("активна")) &&
-            lastCheck->text()!=QStringLiteral("—") && expiration->text()==QStringLiteral("Бессрочная");
+            lastCheck->text()!=QStringLiteral("—") && expiration->text()!=QStringLiteral("—");
         const bool passed=(mode=="activate" && clicked && active) ||
             (mode=="restore" && active) ||
             (mode=="forced-check" && clicked && active && refresh->isEnabled()) ||

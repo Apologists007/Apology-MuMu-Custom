@@ -2,11 +2,19 @@
 param([switch]$HardwareMonitor)
 
 $ErrorActionPreference = 'Stop'
+& "$PSScriptRoot/capture/build-capture.ps1" -WorkerOnly
 & "$PSScriptRoot/licensing/build.ps1" -LibraryOnly -DynamicCrt
 . "$PSScriptRoot\scripts\BuildEnvironment.ps1"
 Set-ApologyBuildEnvironment -Qt
 $out = Join-Path $PSScriptRoot 'build'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+$worker = Get-Item -LiteralPath "$out/capture/ApologyCapture.exe"
+$workerHash = (Get-FileHash -LiteralPath $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+@"
+#pragma once
+inline constexpr char apologyCaptureSha256[] = "$workerHash";
+inline constexpr unsigned long long apologyCaptureBytes = $($worker.Length);
+"@ | Set-Content -LiteralPath "$out/apology_capture_digest.h" -Encoding ascii
 $env:INCLUDE = "$env:INCLUDE;$out"
 $source = Join-Path $PSScriptRoot 'src'
 $qt = $env:APOLOGY_QT_ROOT

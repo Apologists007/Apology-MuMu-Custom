@@ -107,6 +107,9 @@ int main(int argc, char **argv) {
     performance::Controller performance;
     apology_capture::Controller capture;
     apology_sounds::Controller sounds(fixture.filePath("sounds.ini"));
+    performance.setLicensed(true,true);
+    capture.setLicensed(true);
+    sounds.setLicensed(true);
     input_response::Controller response(fixture.filePath("response.ini"));
     int phrasesOpened = 0, crosshairOpened = 0;
     QuickSettingsPanel menu(&host, [](const SensitivityValues &) { return false; }, [] {}, [] {},

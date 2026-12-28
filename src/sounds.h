@@ -48,9 +48,9 @@ inline void writeSettings(QSettings &settings,Device d,const Settings &value) {
 
 class Controller final : public QObject {
 public:
-    explicit Controller(const QString &file,bool allowed=true)
+    explicit Controller(const QString &file)
         : settings(file,QSettings::IniFormat),root(QFileInfo(file).absolutePath()+"/sounds"),
-          options{readSettings(settings,Device::Keyboard),readSettings(settings,Device::Mouse)},licensed(allowed) {
+          options{readSettings(settings,Device::Keyboard),readSettings(settings,Device::Mouse)} {
         reload();
     }
     ~Controller() override {shutdown();}
@@ -147,7 +147,7 @@ public:
         if (context && newForeground!=context) setGameWindow(nullptr);
     }
 private:
-    bool licensed;
+    bool licensed=false;
     QString packPath(Device d,const QString &id) const {
         const QString external=QDir(QDir(root).filePath(deviceDirectory(d))).filePath(id);
         // A local directory of the same ID intentionally overrides a bundled

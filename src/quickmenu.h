@@ -408,7 +408,7 @@ private:
 class QuickMenuController final : public QObject, public QAbstractNativeEventFilter {
 public:
     reticle::Layer reticleLayer{profileFile()};
-    explicit QuickMenuController(bool protectedMode=false) : sounds(profileFile(),!protectedMode) {
+    QuickMenuController() : sounds(profileFile()) {
         QSettings settings(profileFile(),QSettings::IniFormat);
         shortcut=QKeySequence::fromString(settings.value("quickMenu/bind","F6").toString(),
                                           QKeySequence::PortableText);
@@ -1047,7 +1047,7 @@ private:
         updateRegistration();
     }
 
-    bool coreLicensed=true, performanceLicensed=true, captureLicensed=true, soundsLicensed=true, frameGenerationLicensed=true;
+    bool coreLicensed=false, performanceLicensed=false, captureLicensed=false, soundsLicensed=false, frameGenerationLicensed=false;
     QPointer<QCheckBox> nativeFps, apologyFps;
     bool nativeFpsWasEnabled=false;
     apology_sounds::Controller sounds;

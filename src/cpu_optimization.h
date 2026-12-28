@@ -60,7 +60,7 @@ public:
     }
 
 private:
-    bool licensed=true;
+    bool licensed=false;
     using SelectionMap=QList<QPair<Logical,QCheckBox *>>;
 
     static QLayout *containingLayout(QLayout *layout,QWidget *widget) {

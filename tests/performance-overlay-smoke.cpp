@@ -37,7 +37,7 @@ int main(int argc,char **argv) {
       resetFps{settings,"performance/settingsFps",settings.value("performance/settingsFps")};
     if (!Options{}.save()) return 1;
     {
-        QuickMenuController quickController(true);
+        QuickMenuController quickController;
         QWidget engineSettings;
         engineSettings.setStyleSheet("QCheckBox::indicator {width: 0px; height: 0px; background: transparent;}");
         QVBoxLayout layout(&engineSettings);
@@ -71,6 +71,7 @@ int main(int argc,char **argv) {
             !nativeFps.isChecked()) return 26;
     }
     Controller controller;
+    controller.setLicensed(true,true);
     QWidget host;
     host.resize(850,600);
     host.show();

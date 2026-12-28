@@ -123,7 +123,7 @@ public:
     ClockSample sample() const override { return {wall.load(), ticks.load()}; }
     void advance(Time seconds) { wall += seconds * 1000; ticks += seconds * 1000; }
     std::atomic<Time> wall{fixture_time * 1000};
-    std::atomic<Time> ticks{1000};
+    std::atomic<Time> ticks{session_tick()};
 };
 
 class Profile {
@@ -224,27 +224,27 @@ public:
             changed.wait(lock, [&] { return released; });
         }
         ++challenges;
+        if (replay_challenge) return success(201, challenge_payload);
         const bool first_call = wire.at("op") == "activate";
         test(wire.at("product") == "apology.windows" && wire.at("build") == build, "request context");
         if (first_call) {
-            fields(wire, {"op", "product", "build", "license_key", "device_key", "provider"});
+            fields(wire, {"op", "product", "build", "license_key", "device_key", "provider", "client_challenge_id"});
             test(wire.at("license_key") == sale_key, "sale key in activation request");
             const auto supplied = wire.at("device_key").get<std::string>();
             if (!device_key.empty() && supplied != device_key) return error(403, "ACTIVATION_DENIED");
             device_key = supplied;
             provider = wire.at("provider").get<std::string>();
         } else {
-            fields(wire, {"op", "product", "build", "activation_id"});
+            fields(wire, {"op", "product", "build", "activation_id", "client_challenge_id"});
             test(wire.at("op") == "refresh", "refresh operation");
             if (wire.at("activation_id") != activation_id || device_key.empty()) return error(403, "INVALID_PROOF");
         }
-        std::ostringstream identifier;
-        identifier << "c1ad5e82-dc29-40fc-9378-" << std::setw(12) << std::setfill('0') << challenges;
         const auto sec1 = unb64(device_key, 65);
         const auto thumb = fingerprint({reinterpret_cast<const char*>(sec1.data()), sec1.size()});
         challenge_payload = {{"aud", wrong_echo ? "apology.license.staging" : aud}, {"op", wire.at("op")},
             {"product", "apology.windows"}, {"build", build}, {"device_thumbprint", thumb},
-            {"activation_id", first_call ? Json(nullptr) : Json(activation_id)}, {"challenge_id", identifier.str()},
+            {"activation_id", first_call ? Json(nullptr) : Json(activation_id)},
+            {"challenge_id", id(wire.at("client_challenge_id"))},
             {"nonce", base64(std::string(32, 'N'))}, {"expires_at", time + 120}};
         recorded_exchange.clear();
         return success(201, challenge_payload);
@@ -332,7 +332,7 @@ public:
     int stale = 0, calls = 0, challenges = 0, exchanges = 0, replayed = 0, issues = 0, key_fetches = 0;
     int allocations = 0;
     bool allocated = false, offline = false, lose_response = false, wrong_echo = false, sign_with_revoked = false;
-    bool timeout = false;
+    bool timeout = false, replay_challenge = false;
     bool gate = false, entered = false, released = false;
     std::mutex mutex;
     std::condition_variable changed;
@@ -420,6 +420,11 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     active_session.publish(activated);
     test(active_session.allows(Feature::core) && activated.checked_at == issuer->time &&
          !activated.license_expires_at, "verified activation grants the current session and exposes signed dates");
+    auto expired_result = activated;
+    expired_result.valid_until_tick = session_tick();
+    Rights expired_session;
+    expired_session.publish(expired_result);
+    test(!expired_session.allows(Feature::core), "an elapsed session deadline blocks use");
     test(issuer->replayed == 1 && issuer->exchanges == 2 && issuer->issues == 1 && issuer->allocations == 1,
          "single issue and exact proof replay");
     test(issuer->provider == "windows_software", "software KSP path");
@@ -456,6 +461,11 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     issuer->timeout = false;
     new_session.publish(restarted.refresh_for_launch().get());
     test(new_session.allows(Feature::core), "retry opens a new session despite refresh_after");
+    const int exchanges_before_replay = issuer->exchanges;
+    issuer->replay_challenge = true;
+    expect(restarted.refresh_for_launch().get(), Status::invalid_response, "previous challenge rejected");
+    test(issuer->exchanges == exchanges_before_replay, "no proof for a previous launch challenge");
+    issuer->replay_challenge = false;
     issuer->offline = true;
     pass("DPAPI cache reopening, offline feature checks, early refresh schedule");
 
@@ -489,13 +499,22 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     expect(denied_snapshot, Status::denied, "deny invalidates the snapshot");
     test(denied_snapshot.features == 0 && denied_snapshot.valid_until_tick == 0, "deny clears every feature");
     const auto checkpoint_path = profile.checkpoint() / L"checkpoint.dpapi";
-    const auto denied_state = file_text(state_path, 1024 * 1024);
+    put_file(state_path, before_deny);
+    put_file(checkpoint_path, before_deny);
+    issuer->offline = true;
+    Rights rolled_back_session;
+    rolled_back_session.publish(restarted.check_features());
+    rolled_back_session.publish(restarted.refresh_for_launch().get());
+    test(!rolled_back_session.allows(Feature::core), "restoring both files cannot authorize an offline launch");
+    issuer->offline = false;
+    expect(restarted.refresh_for_launch().get(), Status::denied, "fresh deny after full state restore");
+    const auto refreshed_deny = file_text(state_path, 1024 * 1024);
     put_file(checkpoint_path, before_deny);
     expect(restarted.check(Feature::core), Status::rollback, "checkpoint rollback fails closed");
     issuer->override_seq = issuer->sequence - 1;
     issuer->reason.clear();
     expect(restarted.refresh().get(), Status::rollback, "lower seq cannot replace deny after checkpoint rollback");
-    put_file(checkpoint_path, denied_state);
+    put_file(checkpoint_path, refreshed_deny);
     put_file(state_path, before_deny);
     expect(restarted.check(Feature::core), Status::rollback, "state rollback fails closed");
     issuer->override_seq = issuer->sequence;
