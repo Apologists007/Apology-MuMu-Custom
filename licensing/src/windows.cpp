@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "apology/rights.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -13,6 +14,10 @@
 #include <algorithm>
 #include <cstring>
 #include <utility>
+
+namespace apology::licensing {
+std::int64_t session_tick() noexcept { return static_cast<std::int64_t>(GetTickCount64()); }
+}
 
 namespace apology::licensing::detail {
 namespace {
@@ -143,6 +148,24 @@ bool probe_absent(SECURITY_STATUS status)
 }
 
 } // namespace
+
+std::string new_challenge_id()
+{
+    std::array<unsigned char, 16> bytes{};
+    require(BCryptGenRandom(nullptr, bytes.data(), static_cast<ULONG>(bytes.size()),
+                            BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0, Status::device_unavailable);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    constexpr char hex[] = "0123456789abcdef";
+    std::string value;
+    value.reserve(36);
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) value += '-';
+        value += hex[bytes[i] >> 4];
+        value += hex[bytes[i] & 0x0f];
+    }
+    return value;
+}
 
 Device::Device(std::uintptr_t key, std::string type) : provider(std::move(type)), key_(key) {}
 Device::~Device() { if (key_) NCryptFreeObject(key_); }

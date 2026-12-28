@@ -270,6 +270,9 @@ struct Client::Impl {
                 (config.environment == Environment::test ||
                     (!config.test_clock && !config.test_software_key && !config.embedded_keyset.empty())),
                 Status::invalid_input);
+#ifndef APOLOGY_LICENSE_TEST_BUILD
+        require(config.environment != Environment::test, Status::invalid_input);
+#endif
         trust.root_key = unb64(config.root_public_key, 32);
         if (!config.embedded_keyset.empty()) embedded = verify_keyset(trust, config.embedded_keyset);
     }
@@ -280,7 +283,12 @@ struct Client::Impl {
         return {profile_path(config.environment, config.profile), trust.aud + "/" + config.profile};
     }
 
-    ClockSample now() const { return config.test_clock ? config.test_clock->sample() : windows_clock(); }
+    ClockSample now() const {
+#ifdef APOLOGY_LICENSE_TEST_BUILD
+        if (config.test_clock) return config.test_clock->sample();
+#endif
+        return windows_clock();
+    }
 
     std::optional<Keyset> cached(const Json& state) const
     {
@@ -445,6 +453,8 @@ struct Client::Impl {
             result.status = Status::expired;
             result.features = 0;
         }
+        if (result.status == Status::allowed)
+            result.valid_until_tick = current.monotonic_ms + d.offline * ms - effective;
         return result;
     }
 
@@ -460,13 +470,15 @@ struct Client::Impl {
             request["provider"] = device.provider;
             request["license_key"] = *sale_key;
         }
-        const auto challenge_body = request.dump();
         for (int attempt = 0; attempt < 2; ++attempt) {
             if (ExchangeClock::now() >= deadline) return timeout_result();
-            const auto r = send(Route::challenges, challenge_body, lease_limit);
+            const auto expected_challenge = new_challenge_id();
+            request["client_challenge_id"] = expected_challenge;
+            const auto r = send(Route::challenges, request.dump(), lease_limit);
             if (r.status != 201) return http_failure(r, lease_limit);
             const auto received = now().monotonic_ms;
             const auto c = challenge(response_json(r, lease_limit), trust, config.build, thumbprint, activation);
+            require(c.id == expected_challenge);
             const auto body = Json{{"challenge_id", c.id}, {"proof", device.proof(transcript(trust, c, config.build))}}.dump();
             const auto fresh = [&] {
                 const auto ticks = now().monotonic_ms;

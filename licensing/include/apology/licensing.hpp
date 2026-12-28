@@ -31,7 +31,7 @@ struct Result {
     std::string activation_id;
     std::uint32_t min_build = 0;
     std::uint32_t retry_after = 0;
-    // Local checks only. Deadline uses the Windows GetTickCount64 clock.
+    // Successful checks include a deadline on the Windows GetTickCount64 clock.
     std::uint32_t features = 0;
     std::int64_t valid_until_tick = 0;
     std::string request_id;

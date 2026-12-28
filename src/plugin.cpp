@@ -107,7 +107,7 @@ private:
     ApologyLicense &license;
     ApologyAppearance &appearance;
     CrosshairRuntime crosshair;
-    QuickMenuController quick{true};
+    QuickMenuController quick;
     cpuopt::Controller cpu;
 };
 

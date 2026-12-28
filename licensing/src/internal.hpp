@@ -29,6 +29,7 @@ inline constexpr std::size_t request_limit = 4096;
 inline constexpr std::size_t lease_limit = 16384;
 inline constexpr std::size_t keyset_limit = 65536;
 inline constexpr char product[] = "apology.windows";
+std::string new_challenge_id();
 
 struct Fault : std::exception {
     Status status;

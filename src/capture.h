@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include <QCryptographicHash>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDateTime>
@@ -22,6 +23,7 @@
 #include <QUuid>
 #include <functional>
 #include "gothic_style.h"
+#include "apology_capture_digest.h"
 
 namespace apology_capture {
 
@@ -41,6 +43,7 @@ public:
         process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
             args->flags|=CREATE_NO_WINDOW;
         });
+        connect(&process,&QProcess::started,this,[this] { releaseWorkerImage(); });
         connect(&process,&QProcess::readyReadStandardOutput,this,[this] {readWorker();});
         connect(&process,&QProcess::readyReadStandardError,this,[this] {
             diagnostic=(diagnostic+process.readAllStandardError()).right(2048);
@@ -72,7 +75,7 @@ public:
         connect(&clock,&QTimer::timeout,this,[this] {refresh();});
     }
 
-    ~Controller() override {shutdown();}
+    ~Controller() override {shutdown(); releaseWorkerImage();}
 
     QKeySequence bind() const {return shortcut;}
     void normalizeBind(bool valid) {if (!valid) shortcut=QKeySequence(Qt::Key_F9);}
@@ -102,11 +105,15 @@ public:
         if (!QDir().mkpath(folder)) return fail(tr("Не удалось создать папку для записей."));
         const auto helper=QCoreApplication::applicationDirPath()+"/generic/ApologyCapture.exe";
         if (!QFileInfo::exists(helper)) return fail(tr("Не найден ApologyCapture.exe."));
+        if (!verifyWorkerImage(helper)) return fail(tr("ApologyCapture.exe не соответствует этой сборке Apology."));
 
         const QString token=QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString eventName="Local\\ApologyCapture-"+token;
         stopEvent=CreateEventW(nullptr,TRUE,FALSE,reinterpret_cast<LPCWSTR>(eventName.utf16()));
-        if (!stopEvent) return fail(tr("Не удалось подготовить остановку записи."));
+        if (!stopEvent) {
+            releaseWorkerImage();
+            return fail(tr("Не удалось подготовить остановку записи."));
+        }
 
         const QString stamp=QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss-zzz");
         output=QDir(folder).absoluteFilePath("Apology_"+stamp+".mp4");
@@ -255,7 +262,36 @@ public:
     }
 
 private:
-    bool licensed=true;
+    bool licensed=false;
+    HANDLE workerImage=INVALID_HANDLE_VALUE;
+
+    void releaseWorkerImage() {
+        if (workerImage == INVALID_HANDLE_VALUE) return;
+        CloseHandle(workerImage);
+        workerImage=INVALID_HANDLE_VALUE;
+    }
+
+    bool verifyWorkerImage(const QString &path) {
+        const auto native=QDir::toNativeSeparators(path);
+        workerImage=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,FILE_SHARE_READ,
+            nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+        if (workerImage == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER size{};
+        if (GetFileSizeEx(workerImage,&size) && size.QuadPart == apologyCaptureBytes) {
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            char buffer[16384];
+            DWORD count=0;
+            while (ReadFile(workerImage,buffer,sizeof(buffer),&count,nullptr)) {
+                if (!count) {
+                    if (hash.result().toHex() == apologyCaptureSha256) return true;
+                    break;
+                }
+                hash.addData(QByteArrayView(buffer,count));
+            }
+        }
+        releaseWorkerImage();
+        return false;
+    }
     enum State { Idle, Starting, Recording, Stopping };
 
     void save(const QString &key,const QVariant &value) {
@@ -304,6 +340,7 @@ private:
             .arg((seconds/60)%60,2,10,QChar('0')).arg(seconds%60,2,10,QChar('0'));
     }
     void reset() {
+        releaseWorkerImage();
         if (stopEvent) CloseHandle(stopEvent);
         stopEvent=nullptr;
         state=Idle;

@@ -8,9 +8,9 @@
 
 ~~~powershell
 .\licensing\build.ps1
-.\build\licensing\apology-license-stand.exe --self-test
-.\build\licensing\apology-license-stand.exe --self-test .\build\licensing\temporary-v1.json
-.\build\licensing\apology-license-stand.exe --vector .\build\licensing\temporary-v1.json
+.\build\licensing-test\apology-license-stand.exe --self-test
+.\build\licensing-test\apology-license-stand.exe --self-test .\build\licensing-test\temporary-v1.json
+.\build\licensing-test\apology-license-stand.exe --vector .\build\licensing-test\temporary-v1.json
 ~~~
 
 Скрипт по SHA-256 фиксирует libsodium 1.0.23 (ISC) и nlohmann/json 3.12.0 (MIT), кеширует их в .local/licensing-deps и собирает с /MT. Параметр -LibraryOnly собирает только библиотеку. Публичный заголовок находится в include/apology/licensing.hpp. Для потребителя MSVC x64 с /MT нужны apology-licensing.lib и системные библиотеки bcrypt.lib, ncrypt.lib, crypt32.lib, shell32.lib, ole32.lib, advapi32.lib и winhttp.lib. Выбранная сборка libsodium входит в статический архив. Для Qt `-DynamicCrt` пересобирает C++ SDK с `/MD` в `build/licensing-md`. Статические C-объекты libsodium используют CRT потребителя при линковке с `/NODEFAULTLIB:LIBCMT`. SDK не передаёт выделенную память через интерфейсы libsodium.

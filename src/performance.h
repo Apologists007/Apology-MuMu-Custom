@@ -563,7 +563,7 @@ public:
     }
 
 private:
-    bool licensed=true,frameGenerationLicensed=true;
+    bool licensed=false,frameGenerationLicensed=false;
     struct Canvas {
         HWND window=nullptr;
         DWORD pid=0;

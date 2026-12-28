@@ -6,8 +6,8 @@
 
 ```powershell
 $env:APOLOGY_QT_ROOT = 'C:\Qt\6.8.3\msvc2022_64'
-.\build.ps1                          # build\ApologyPlugin.dll
-.\capture\build-capture.ps1 -WorkerOnly  # build\capture\ApologyCapture.exe
+.\build.ps1                          # ApologyPlugin.dll и парный ApologyCapture.exe
+.\capture\build-capture.ps1 -WorkerOnly  # автономная сборка Capture для проверки
 .\reshade-6.9.1-apology\build-apology.ps1 -FrameGeneration # ReShade64.dll с FG V3
 .\build.ps1 -HardwareMonitor         # также build\hardware-monitor\
 ```
@@ -24,6 +24,10 @@ $env:APOLOGY_QT_ROOT = 'C:\Qt\6.8.3\msvc2022_64'
 | APOLOGY_SDK_BIN | Windows Kits/10/bin/10.0.22621.0/x64 с rc.exe |
 
 Убедитесь, что `cmake.exe`, `ninja.exe` и, для датчиков, `dotnet.exe` доступны в PATH. Запускайте сборки разных веток из разных worktree. Скрипты создают результаты внутри соответствующей рабочей копии.
+
+Устанавливайте Plugin и Capture из одного прогона `build.ps1`. Плагин сверяет
+SHA-256 парного EXE перед запуском записи. Отдельная пересборка Capture
+может дать другой хеш и потребовать пересборки этой пары.
 
 ## Проверки
 

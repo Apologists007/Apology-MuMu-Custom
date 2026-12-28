@@ -207,7 +207,7 @@ private:
         remainingLabel->setText(expiry ? timeRemaining(*expiry-QDateTime::currentSecsSinceEpoch())
                                       : details ? perpetual : unknown);
         checkTimeLabel->setText(details ? formatDate(*details->checked_at) : unknown);
-        offlineLabel->setText(admitted ? QStringLiteral("До выхода из текущего сеанса")
+        offlineLabel->setText(admitted ? QStringLiteral("До конца срока текущего разрешения")
                                       : QStringLiteral("Для запуска нужен интернет"));
         activateButton->setEnabled(client && !pending && input->text().trimmed().size()==36);
         refreshButton->setEnabled(client && !pending);
@@ -232,14 +232,22 @@ private:
     }
 
     void acceptResult(Result result) {
-        const auto previous = rights.features();
         rights.publish(result);
         if (result.checked_at) details = result;
         if (result.status == Status::allowed && !allows(Feature::core))
             result.status = Status::feature_missing;
         networkStatus = std::move(result);
-        if (rights.features() != previous && changed) changed();
+        updateAdmission();
         if (closeOnAdmission && dialog && allows(Feature::core)) dialog->accept();
+    }
+
+    void updateAdmission() {
+        const auto features = rights.features();
+        if (features == appliedFeatures) return;
+        if (!features && networkStatus && networkStatus->status == Status::allowed)
+            networkStatus = Result(Status::expired);
+        appliedFeatures = features;
+        if (changed) changed();
     }
 
     void poll() {
@@ -257,11 +265,16 @@ private:
             try { acceptResult(network.get()); }
             catch (...) { networkStatus = Result(Status::storage_error); }
         }
+        updateAdmission();
         updateDialog();
-        if (!initialization.valid() && !network.valid() && (!dialog || !dialog->isVisible())) timer.stop();
+        if (!initialization.valid() && !network.valid() && (!dialog || !dialog->isVisible())) {
+            if (appliedFeatures) timer.setInterval(1000);
+            else timer.stop();
+        }
     }
 
     apology::licensing::Rights rights;
+    std::uint32_t appliedFeatures = 0;
     QTimer timer;
     std::optional<Client> client;
     std::future<Startup> initialization;

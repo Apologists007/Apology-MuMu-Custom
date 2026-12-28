@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const stand = fileURLToPath(new URL('../../build/licensing/apology-license-stand.exe', import.meta.url));
+const stand = fileURLToPath(new URL('../../build/licensing-test/apology-license-stand.exe', import.meta.url));
 const [mode, source, providerFlag, ...extra] = process.argv.slice(2);
 const stage = mode === '--staging';
 const softwareKey = providerFlag === '--software-key';
