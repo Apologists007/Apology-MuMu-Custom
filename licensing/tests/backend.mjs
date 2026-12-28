@@ -107,8 +107,12 @@ const admin = async (path, method = 'GET', body, expected = 200) => {
       'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  assert.equal(reply.status, expected, `${method} ${path}: unexpected admin HTTP status`);
-  return reply.json();
+  const isJson = /^application\/json\b/i.test(reply.headers.get('Content-Type') ?? '');
+  const result = isJson ? await reply.json() : null;
+  const requestId = reply.headers.get('X-Request-Id') ?? reply.headers.get('CF-Ray');
+  assert.equal(reply.status, expected, `${method} ${path}: ${result?.error?.code ?? 'unexpected admin HTTP status'} (${requestId ?? 'no request ID'})`);
+  assert.ok(result, `${method} ${path}: expected a JSON response`);
+  return result;
 };
 const standProcess = startStand(backend);
 const grant = { features: ['win.core'], expires_at: null, max_devices: 1 };
@@ -188,8 +192,10 @@ try {
 } finally {
   try {
     if (stage && customer) {
-      await admin(`/customers/${customer.id}`, 'PATCH', { email: null, state: 'disabled',
+      const closed = await admin(`/customers/${customer.id}`, 'PATCH', { email: null, state: 'disabled',
         expected_revision: customer.revision, reason: 'Close Windows interoperability test' });
+      assert.equal(closed.state, 'disabled');
+      pass('staging test customer disabled');
     }
   } finally {
     try { await standProcess.close(); }
