@@ -95,6 +95,7 @@ struct Decision {
     Time issued;
     Time refresh;
     Time offline;
+    std::optional<Time> license_end;
     Time min_build;
     std::vector<std::string> features;
 };

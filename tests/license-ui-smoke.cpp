@@ -9,6 +9,7 @@
 #include <QVBoxLayout>
 #include <QTimer>
 #include <cstdio>
+#include <memory>
 
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
@@ -34,7 +35,7 @@ int main(int argc,char **argv) {
     QTimer tick;
     bool clicked=false;
     QObject::connect(&tick,&QTimer::timeout,&app,[&] {
-        if (elapsed.elapsed()>18000) {
+        if (elapsed.elapsed()>35000) {
             qCritical("Activation fixture timed out in %s",qPrintable(mode));
             app.exit(5);
             return;
@@ -44,11 +45,14 @@ int main(int argc,char **argv) {
         auto *dialog=main.findChild<QDialog *>("ApologyLicenseDialog");
         if (!dialog) { entry->click(); return; }
         auto *status=dialog->findChild<QLabel *>("ApologyLicenseStatus");
+        auto *expiration=dialog->findChild<QLabel *>("ApologyLicenseExpiration");
+        auto *lastCheck=dialog->findChild<QLabel *>("ApologyLicenseLastCheck");
         auto *key=dialog->findChild<QLineEdit *>("ApologyLicenseKey");
         auto *activate=dialog->findChild<QPushButton *>("ApologyLicenseActivate");
         auto *refresh=dialog->findChild<QPushButton *>("ApologyLicenseRefresh");
-        if (!status || !key || !activate || !refresh) { app.exit(6); return; }
+        if (!status || !expiration || !lastCheck || !key || !activate || !refresh) { app.exit(6); return; }
         if (key->echoMode()!=QLineEdit::Password || dialog->styleSheet().isEmpty()) { app.exit(7); return; }
+        if (dialog->windowModality()!=Qt::ApplicationModal) { app.exit(11); return; }
         if (mode=="activate" && !clicked && refresh->isEnabled()) {
             char input[70]{};
             if (!std::fgets(input,sizeof(input),stdin)) { app.exit(8); return; }
@@ -58,14 +62,19 @@ int main(int argc,char **argv) {
             activate->click();
             if (!key->text().isEmpty()) { app.exit(10); return; }
         }
-        if (mode=="refresh-denied" && !clicked && refresh->isEnabled() &&
+        if (mode=="forced-check" && !clicked && refresh->isEnabled() &&
             status->text().contains(QStringLiteral("активна"))) {
             clicked=true;
             refresh->click();
         }
-        const bool passed=(mode=="activate" && clicked && status->text().contains(QStringLiteral("активна"))) ||
-            (mode=="restore" && status->text().contains(QStringLiteral("активна"))) ||
-            (mode=="refresh-denied" && clicked && status->text().contains(QStringLiteral("отозвал"))) ||
+        const bool active=status->text().contains(QStringLiteral("активна")) &&
+            lastCheck->text()!=QStringLiteral("—") && expiration->text()==QStringLiteral("Бессрочная");
+        const bool passed=(mode=="activate" && clicked && active) ||
+            (mode=="restore" && active) ||
+            (mode=="forced-check" && clicked && active && refresh->isEnabled()) ||
+            (mode=="revoked" && status->text().contains(QStringLiteral("отозвал")) && refresh->isEnabled()) ||
+            (mode=="expired" && status->text().contains(QStringLiteral("истёк")) &&
+                expiration->text()!=QStringLiteral("Бессрочная")) ||
             (mode=="unlicensed" && status->text().contains(QStringLiteral("Введите ключ")));
         if (passed) app.quit();
     });

@@ -1,4 +1,5 @@
 #include "../src/internal.hpp"
+#include <apology/rights.hpp>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -194,6 +195,11 @@ public:
     Response send(Route route, const std::string& body, std::size_t) override
     {
         ++calls;
+        if (timeout) {
+            Response response;
+            response.timed_out = true;
+            return response;
+        }
         if (offline) return {};
         if (retry) {
             const auto result = error(429, "RATE_LIMITED", retry);
@@ -326,6 +332,7 @@ public:
     int stale = 0, calls = 0, challenges = 0, exchanges = 0, replayed = 0, issues = 0, key_fetches = 0;
     int allocations = 0;
     bool allocated = false, offline = false, lose_response = false, wrong_echo = false, sign_with_revoked = false;
+    bool timeout = false;
     bool gate = false, entered = false, released = false;
     std::mutex mutex;
     std::condition_variable changed;
@@ -407,7 +414,12 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     Client client(config);
     expect(client.check(Feature::core), Status::not_activated, "no offline first activation");
     issuer->lose_response = true;
-    expect(client.activate(sale_key).get(), Status::allowed, "activation with lost response");
+    const auto activated = client.activate(sale_key).get();
+    expect(activated, Status::allowed, "activation with lost response");
+    Rights active_session;
+    active_session.publish(activated);
+    test(active_session.allows(Feature::core) && activated.checked_at == issuer->time &&
+         !activated.license_expires_at, "verified activation grants the current session and exposes signed dates");
     test(issuer->replayed == 1 && issuer->exchanges == 2 && issuer->issues == 1 && issuer->allocations == 1,
          "single issue and exact proof replay");
     test(issuer->provider == "windows_software", "software KSP path");
@@ -426,6 +438,25 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
          "snapshot contains only signed features and a future deadline");
     expect(restarted.refresh_if_due().get(), Status::not_due, "early automatic refresh");
     test(requests == issuer->calls, "offline check and early menu did not use transport");
+    Rights new_session;
+    new_session.publish(snapshot);
+    test(!new_session.allows(Feature::core), "a cached allow never opens a new session");
+    const auto offline_launch = restarted.refresh_for_launch().get();
+    expect(offline_launch, Status::unavailable, "offline launch before refresh_after");
+    new_session.publish(offline_launch);
+    active_session.publish(offline_launch);
+    test(issuer->calls > requests && !new_session.allows(Feature::core) &&
+         active_session.allows(Feature::core), "offline restart is blocked and current session is preserved");
+    issuer->offline = false;
+    issuer->timeout = true;
+    const auto timed_out = restarted.refresh_for_launch().get();
+    new_session.publish(timed_out);
+    test(timed_out.code == "NETWORK_TIMEOUT" && !new_session.allows(Feature::core),
+         "a timeout cannot authorize launch");
+    issuer->timeout = false;
+    new_session.publish(restarted.refresh_for_launch().get());
+    test(new_session.allows(Feature::core), "retry opens a new session despite refresh_after");
+    issuer->offline = true;
     pass("DPAPI cache reopening, offline feature checks, early refresh schedule");
 
     clock->advance(172800 + 21600);
@@ -451,6 +482,8 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     const auto deny = client.refresh().get();
     expect(deny, Status::denied, "signed deny");
     test(deny.code == issuer->reason, "deny reason returned");
+    active_session.publish(deny);
+    test(!active_session.allows(Feature::core), "a verified revocation locks the current session");
     expect(restarted.check(Feature::core), Status::denied, "deny survives restart");
     const auto denied_snapshot = restarted.check_features();
     expect(denied_snapshot, Status::denied, "deny invalidates the snapshot");

@@ -199,12 +199,13 @@ Decision verify_decision(const Trust& trust, const Keyset& keys, const Envelope&
         str(value["device_thumbprint"]), str(value["provider"]), {}, integer(value["seq"], 1, max_counter),
         integer(value["epoch"], 1, max_counter), integer(value["keyset_generation"], 1, max_counter),
         integer(value["issued_at"], 0, max_time), integer(value["refresh_after"], 0, max_time),
-        integer(value["offline_until"], 0, max_time), integer(value["min_build"], 1, max_counter), {}};
+        integer(value["offline_until"], 0, max_time), std::nullopt,
+        integer(value["min_build"], 1, max_counter), {}};
     unb64(d.thumbprint, 32);
     require(d.provider == "windows_tpm" || d.provider == "windows_software");
     require(d.generation <= keys.generation && key->second.not_before <= d.issued && d.issued < key->second.not_after);
     const auto& expires = value["license_expires_at"];
-    const Time license_end = expires.is_null() ? max_time : integer(expires, 0, max_time);
+    if (!expires.is_null()) d.license_end = integer(expires, 0, max_time);
     require(value["features"].is_array());
     if (value["decision"] == "deny") {
         d.reason = str(value["reason"]);
@@ -215,7 +216,7 @@ Decision verify_decision(const Trust& trust, const Keyset& keys, const Envelope&
         return d;
     }
     require(value["decision"] == "allow" && value["reason"].is_null() && !value["features"].empty());
-    const Time limit = std::min({d.issued + ttl, license_end, key->second.not_after, keys.exp});
+    const Time limit = std::min({d.issued + ttl, d.license_end.value_or(max_time), key->second.not_after, keys.exp});
     require(d.issued < d.offline && d.offline <= limit &&
             (d.generation != keys.generation || d.offline == limit) &&
             d.refresh == std::min(d.issued + refresh_period, d.offline));
