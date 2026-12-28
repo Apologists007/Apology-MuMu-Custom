@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QAction>
+#include <QActionEvent>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QCoreApplication>
@@ -10,6 +12,7 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QMenu>
+#include <QMessageBox>
 #include <QRegularExpression>
 #include <QStackedWidget>
 #include <QTextStream>
@@ -37,8 +40,7 @@ public:
           speed(qBound(1,settings.value("appearance/speed",32).toInt(),100)),
           glow(qBound(0,settings.value("appearance/glow",28).toInt(),100)) {
         QApplication::setApplicationDisplayName("Apology");
-        const auto icon = apologyIconPixmap(128);
-        QApplication::setWindowIcon(QIcon(icon));
+        QApplication::setWindowIcon(apologyWindowIcon());
         timer.setInterval(42);
         connect(&timer, &QTimer::timeout, this, [this] {
             if (!homeSurfaceActive() || qApp->applicationState() != Qt::ApplicationActive) {
@@ -64,7 +66,13 @@ public:
         const auto &id = widget->objectName();
         const auto *className = widget->metaObject()->className();
         const bool bootView = qstrcmp(className,"bs::ui::BootView") == 0;
+        if (type == QEvent::ActionAdded || type == QEvent::ActionChanged) {
+            rebrandAction(static_cast<QActionEvent *>(event)->action());
+        }
+        if (type == QEvent::ToolTip) rebrandToolTip(widget);
         if (type == QEvent::Paint) {
+            // Native status labels can change after Show, for example after the renderer exits.
+            if (auto *label = qobject_cast<QLabel *>(widget)) rebrandLabel(label);
             if (id == "OriginalSettingsFrame" && !paintingSettings) {
                 paintingSettings = true;
                 QCoreApplication::sendEvent(widget, event);
@@ -74,7 +82,7 @@ public:
             }
             if (id == "XantaresHome" && !wallpaperHomeTab(tabs)) return true;
             if (id == "XantaresHome" || id == "AppLaunchBackdrop" || bootView) {
-                drawHome(widget);
+                drawHome(widget, bootView || id == "AppLaunchBackdrop");
                 return true;
             }
             if (id == "XantaresTitleBar" || id == "XantaresSidebar") {
@@ -117,7 +125,12 @@ public:
             }
             return false;
         }
-        if (type == QEvent::WindowTitleChange || type == QEvent::Show) renameWindow(widget);
+        if (type == QEvent::WindowTitleChange || type == QEvent::Show) {
+            renameWindow(widget);
+            if (widget->isWindow())
+                QTimer::singleShot(0,widget,[widget] { syncWindowsTitle(widget); });
+        }
+        if (type == QEvent::WindowIconChange || type == QEvent::Show) setWindowBrandIcon(widget);
         if (id == "XantaresHome" || id == "XantaresRgbBrand" || id == "ApologySample") {
             if (type == QEvent::Show) {
                 if (id == "XantaresHome") home = widget;
@@ -141,15 +154,13 @@ public:
             }
         }
         if (bootView) boot = widget;
-        if (widget->isWindow()) QTimer::singleShot(0, widget, [widget] { syncWindowsTitle(widget); });
-        if (id == "AboutPage")
-            QTimer::singleShot(0, widget, [this, widget] { addSettings(widget); });
         if (id == "XantaresSettingsOverlay" || id == "RestartConfirmationOverlay" ||
             id == "RestartDialogFrame" || id == "KeymapOriginalPanel" || id == "XantaresOriginalMenu" ||
             qstrcmp(widget->metaObject()->className(), "bs::ui::MainWindow") == 0) {
-            QTimer::singleShot(0, widget, [this, widget] {
-                polishSurface(widget);
-                for (auto *child : widget->findChildren<QWidget *>()) rebrand(child);
+            QTimer::singleShot(0, this, [this, safe=QPointer(widget)] {
+                if (!safe) return;
+                polishSurface(safe);
+                for (auto *child : safe->findChildren<QWidget *>()) rebrand(child);
             });
         }
         rebrand(widget);
@@ -164,33 +175,62 @@ private:
         return QColor::fromHslF(float(phase), 0.43f, 0.71f);
     }
 
-    static QString visibleName(QString text) {
-        return text.replace("B.I.O XANTARES", QStringLiteral("Оформление"), Qt::CaseInsensitive)
-            .replace("XANTARES", "Apology", Qt::CaseInsensitive)
-            .replace("BlueStacks", "Apology", Qt::CaseInsensitive);
+    static bool isAttribution(const QString &text) {
+        static const QRegularExpression notice(QStringLiteral(
+            R"(©|&copy;|&#(?:169|x0*a9);|\(c\)|\bcopyright\b|all rights reserved|все права защищены)"),
+            QRegularExpression::CaseInsensitiveOption);
+        return text.contains(notice);
     }
 
-    static QString visibleLabel(const QString &text) {
-        static const QRegularExpression tag(QStringLiteral("<[^>]+>"));
-        auto tags = tag.globalMatch(text);
+    static QString visibleName(const QString &text, bool windowTitle = false) {
+        if (!text.contains("XANTARES",Qt::CaseInsensitive) &&
+            !(windowTitle && text.contains("BlueStacks",Qt::CaseInsensitive))) return text;
+        if (isAttribution(text)) return text;
+        // Keep markup, URLs, paths and engine identifiers intact.
+        static const QRegularExpression token(QStringLiteral(
+            R"((?:<(?:"[^"]*"|'[^']*'|[^'">])*>)|(?:(?:[a-z][a-z0-9+.-]*://|www\.|[a-z]:[\\/]|\\\\)[^\s<>"]+)|(?<brand>(?<![\w@./\\])(?:B\.I\.O[ ]+XANTARES|XANTARES|BlueStacks)(?![\w/\\]|\.[\w])))"),
+            QRegularExpression::CaseInsensitiveOption);
+        auto tokens = token.globalMatch(text);
         QString display;
         qsizetype end = 0;
-        while (tags.hasNext()) {
-            const auto match = tags.next();
-            display += visibleName(text.mid(end, match.capturedStart() - end));
-            display += match.captured();
+        while (tokens.hasNext()) {
+            const auto match = tokens.next();
+            display += QStringView(text).mid(end,match.capturedStart()-end);
+            const auto brand = match.capturedView("brand");
+            if (brand.isEmpty() || (!windowTitle && brand.compare(u"BlueStacks",Qt::CaseInsensitive)==0))
+                display += match.capturedView();
+            else if (brand.startsWith(u"B.I.O",Qt::CaseInsensitive))
+                display += QStringLiteral("Оформление");
+            else
+                display += QStringLiteral("Apology");
             end = match.capturedEnd();
         }
-        return display + visibleName(text.mid(end));
+        display += QStringView(text).mid(end);
+        return display;
+    }
+
+    static QString brandedTitle(const QString &title) {
+        const auto display = visibleName(title,true);
+        // Qt can append the application display name to the native window caption.
+        return display == "Apology - Apology" ? QStringLiteral("Apology") : display;
     }
 
     static void renameWindow(QWidget *widget) {
         if (!widget->isWindow()) return;
         const auto name = widget->windowTitle();
-        const auto display = widget->objectName() == "XantaresNotification" ? QStringLiteral("Apology")
-                                                                          : visibleName(name);
+        auto display = brandedTitle(name);
+        if (widget->objectName() == "XantaresNotification" && display.isEmpty())
+            display = QStringLiteral("Apology");
         if (display != name) widget->setWindowTitle(display);
-        // The executable and the Qt application name remain the configuration identifiers.
+    }
+
+    static void setWindowBrandIcon(QWidget *widget) {
+        if (!widget->isWindow()) return;
+        const bool engineWindow = QByteArrayView(widget->metaObject()->className()).startsWith("bs::ui::");
+        if ((engineWindow || widget->objectName() == "XantaresNotification" ||
+             qobject_cast<QMessageBox *>(widget)) &&
+            widget->windowIcon().cacheKey() != apologyWindowIcon().cacheKey())
+            widget->setWindowIcon(apologyWindowIcon());
     }
 
     static void syncWindowsTitle(QWidget *widget) {
@@ -199,12 +239,34 @@ private:
         wchar_t text[300]{};
         GetWindowTextW(handle,text,300);
         const auto title = QString::fromWCharArray(text);
-        if (title.contains("XANTARES",Qt::CaseInsensitive) || title.contains("BlueStacks",Qt::CaseInsensitive)) {
-            QString display = visibleName(title);
-            if (display.endsWith(" - Apology") && display.startsWith("Apology"))
-                display.chop(10);
-            SetWindowTextW(handle,reinterpret_cast<LPCWSTR>(display.utf16()));
-        }
+        const auto display = brandedTitle(title);
+        if (title != display) SetWindowTextW(handle,reinterpret_cast<LPCWSTR>(display.utf16()));
+    }
+
+    static void rebrandLabel(QLabel *label) {
+        const auto old = label->text();
+        const auto display = visibleName(old);
+        if (display != old) label->setText(display);
+    }
+
+    static void rebrandToolTip(QWidget *widget) {
+        const auto tooltip = widget->toolTip();
+        const auto display = visibleName(tooltip);
+        if (display != tooltip) widget->setToolTip(display);
+    }
+
+    static void rebrandAction(QAction *action) {
+        if (!action) return;
+        const auto text = visibleName(action->text());
+        const auto iconText = visibleName(action->iconText());
+        const auto toolTip = visibleName(action->toolTip());
+        const auto statusTip = visibleName(action->statusTip());
+        const auto whatsThis = visibleName(action->whatsThis());
+        if (text != action->text()) action->setText(text);
+        if (iconText != action->iconText()) action->setIconText(iconText);
+        if (toolTip != action->toolTip()) action->setToolTip(toolTip);
+        if (statusTip != action->statusTip()) action->setStatusTip(statusTip);
+        if (whatsThis != action->whatsThis()) action->setWhatsThis(whatsThis);
     }
 
     void rebrand(QWidget *widget) {
@@ -215,10 +277,7 @@ private:
         if (auto *label = qobject_cast<QLabel *>(widget)) {
             const auto old = label->text();
             if (old == "NO EQUALS") label->hide();
-            else if (!old.isEmpty()) {
-                const QString display = visibleLabel(old);
-                if (display != old) label->setText(display);
-            }
+            else rebrandLabel(label);
             if (widget->parentWidget() && widget->parentWidget()->objectName() == "OriginalSettingsHeader") {
                 if (!label->pixmap().isNull()) label->setPixmap(apologyIconPixmap(20, label->devicePixelRatioF()));
                 else if (!old.isEmpty()) {
@@ -229,21 +288,33 @@ private:
         }
         if (auto *button = qobject_cast<QAbstractButton *>(widget)) {
             const auto old = button->text();
-            if (id == "SettingsNav4") {
+            if (id == "SettingsNav4" && button->parentWidget()) {
                 const auto *other = button->parentWidget()->findChild<QAbstractButton *>("SettingsNav0");
                 button->setText(!other || languageRussian(other->text()) ? QStringLiteral("Оформление") : "Appearance");
-            } else if (visibleName(old) != old) {
-                button->setText(visibleName(old));
+            } else {
+                const auto display = visibleName(old);
+                if (display != old) button->setText(display);
             }
+        }
+        if (auto *menu = qobject_cast<QMenu *>(widget)) {
+            const auto title = visibleName(menu->title());
+            if (title != menu->title()) menu->setTitle(title);
+        }
+        for (auto *action : widget->actions()) rebrandAction(action);
+        if (auto *box = qobject_cast<QMessageBox *>(widget)) {
+            const auto text = visibleName(box->text());
+            const auto info = visibleName(box->informativeText());
+            const auto details = visibleName(box->detailedText());
+            if (text != box->text()) box->setText(text);
+            if (info != box->informativeText()) box->setInformativeText(info);
+            if (details != box->detailedText()) box->setDetailedText(details);
         }
         if (id == "XantaresRgbBrand" || id == "AboutAnimatedBrand")
             widget->setAccessibleName("Apology");
         const auto accessibleName = widget->accessibleName();
         if (visibleName(accessibleName) != accessibleName)
             widget->setAccessibleName(visibleName(accessibleName));
-        const auto tooltip = widget->toolTip();
-        const auto displayTooltip = visibleLabel(tooltip);
-        if (displayTooltip != tooltip) widget->setToolTip(displayTooltip);
+        rebrandToolTip(widget);
         if (auto *button = qobject_cast<QToolButton *>(widget)) {
             const auto caption = button->text() + "|" + button->accessibleName() + "|" + button->toolTip();
             if (button->parentWidget() && caption.contains("Standoff 2", Qt::CaseInsensitive)) {
@@ -527,7 +598,7 @@ private:
         gothic::frame(painter, area.adjusted(1.5, 1.5, -1.5, -1.5), palette());
     }
 
-    void drawHome(QWidget *widget) {
+    void drawHome(QWidget *widget, bool loading) {
         QPainter p(widget);
         p.setRenderHint(QPainter::Antialiasing);
         const auto r = QRectF(widget->rect());
@@ -558,6 +629,13 @@ private:
         colors.accent = accent;
         colors.metal.setAlpha(160);
         gothic::frame(p, border, colors, 32);
+        if (loading && widget->width() >= 240 && widget->height() >= 140) {
+            const int size = 40;
+            p.drawPixmap((widget->width()-size)/2,24,apologyIconPixmap(size,widget->devicePixelRatioF()));
+            p.setFont(gothic::heading(22));
+            p.setPen(gothic::ink(accent));
+            p.drawText(QRect(0,66,widget->width(),29),Qt::AlignCenter,QStringLiteral("Apology"));
+        }
     }
 
     void drawSample(QWidget *widget) {
@@ -587,14 +665,11 @@ private:
         gothic::frame(p, QRectF(widget->rect()).adjusted(1.5,1.5,-1.5,-1.5), colors);
     }
 
+public:
     void addSettings(QWidget *page) {
         auto *content = page->findChild<QWidget *>("settingsContent");
         if (!content || !content->layout() || content->findChild<QWidget *>("ApologyAppearance")) return;
         auto *base = content->layout();
-        while (auto *item = base->takeAt(0)) {
-            if (item->widget()) item->widget()->hide();
-            delete item;
-        }
         auto *panel = new QWidget(content);
         panel->setObjectName("ApologyAppearance");
         auto *layout = new QVBoxLayout(panel);
@@ -719,7 +794,10 @@ private:
         });
         layout->addLayout(form);
         layout->addStretch();
-        base->addWidget(panel);
+        if (auto *box = qobject_cast<QBoxLayout *>(base))
+            box->insertWidget(0,panel);
+        else
+            base->addWidget(panel);
         connect(themes,&QComboBox::currentIndexChanged,panel,[this,colors](int index) {
             theme = index;
             colors->setVisible(theme == 4);
@@ -748,6 +826,7 @@ private:
         });
     }
 
+private:
     QPointer<gothic::Style> style;
     QSettings settings;
     int theme;

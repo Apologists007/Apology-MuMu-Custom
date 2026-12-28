@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QIcon>
 #include <QPainter>
 #include <QPixmap>
 #include <QPixmapCache>
@@ -15,4 +16,14 @@ inline QPixmap apologyIconPixmap(int size, qreal dpr = 1) {
     }
     rendered.setDevicePixelRatio(dpr);
     return rendered;
+}
+
+inline const QIcon &apologyWindowIcon() {
+    static const auto icon = [] {
+        QIcon result;
+        for (int size : {16, 32, 48, 64, 128})
+            result.addPixmap(apologyIconPixmap(size));
+        return result;
+    }();
+    return icon;
 }

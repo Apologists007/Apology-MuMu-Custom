@@ -15,4 +15,6 @@ Apology Sounds: `sounds-core-smoke` (переносимые состояния, 
 Performance: `performance-benchmark-core-smoke` (portable C++17), `performance-benchmark-smoke` (Qt CSV-фикстура, история), `performance-overlay-smoke` (Qt и действительные метрики). Детали и переменные обязательности аппаратных датчиков в [PERFORMANCE.md](../PERFORMANCE.md).
 
 
-`license-ui-smoke` проверяет загрузку плагина, доступность русского окна активации, скрытый ввод ключа и состояние без лицензии. Для этой проверки нужен Windows-профиль без сохранённой staging-лицензии. Бинарник также принимает путь к плагину и режимы `activate` (ключ через stdin), `restore` и `refresh-denied` для операторской проверки на staging. [Проверки SDK](../licensing/README.md)
+`rebrand-smoke` проверяет оформление до получения прав, поздний текст уведомлений, меню, ошибки, экран загрузки и сохранность путей, ссылок и строк авторства. Проверка переноса переключателя FPS выполняется в `performance-overlay-smoke` с предоставленным допуском Performance и после его снятия.
+
+`license-ui-smoke` проверяет заголовок и иконку Apology в главном окне и диалоге, скрытый ввод ключа и модальность. По умолчанию нужен Windows-профиль без сохранённой staging-лицензии. Бинарник принимает путь к плагину и ожидаемый сценарий `unlicensed`, `activate` (ключ через stdin), `restore`, `forced-check`, `expired`, `revoked`, `offline` или `server-error`. [Проверки SDK](../licensing/README.md)

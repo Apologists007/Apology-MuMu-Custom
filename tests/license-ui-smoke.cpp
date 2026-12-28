@@ -24,6 +24,7 @@ int main(int argc,char **argv) {
     std::unique_ptr<QObject> plugin(factory->create("apology",{}));
     if (!plugin) return 4;
     QWidget main;
+    main.setWindowTitle("XANTARES");
     auto *layout=new QVBoxLayout(&main);
     auto *title=new QWidget(&main);
     title->setObjectName("XantaresTitleBar");
@@ -51,7 +52,10 @@ int main(int argc,char **argv) {
         auto *activate=dialog->findChild<QPushButton *>("ApologyLicenseActivate");
         auto *refresh=dialog->findChild<QPushButton *>("ApologyLicenseRefresh");
         if (!status || !expiration || !lastCheck || !key || !activate || !refresh) { app.exit(6); return; }
-        if (key->echoMode()!=QLineEdit::Password || dialog->styleSheet().isEmpty()) { app.exit(7); return; }
+        if (key->echoMode()!=QLineEdit::Password || dialog->styleSheet().isEmpty() ||
+            dialog->windowTitle()!=QStringLiteral("Лицензия Apology") ||
+            dialog->windowIcon().isNull() || main.windowTitle()!="Apology" ||
+            app.applicationDisplayName()!="Apology") { app.exit(7); return; }
         if (dialog->windowModality()!=Qt::ApplicationModal) { app.exit(11); return; }
         if (mode=="activate" && !clicked && refresh->isEnabled()) {
             char input[70]{};
@@ -75,6 +79,8 @@ int main(int argc,char **argv) {
             (mode=="revoked" && status->text().contains(QStringLiteral("отозвал")) && refresh->isEnabled()) ||
             (mode=="expired" && status->text().contains(QStringLiteral("истёк")) &&
                 expiration->text()!=QStringLiteral("Бессрочная")) ||
+            (mode=="offline" && status->text().contains(QStringLiteral("Проверьте подключение"))) ||
+            (mode=="server-error" && status->text().contains(QStringLiteral("Apology временно недоступен"))) ||
             (mode=="unlicensed" && status->text().contains(QStringLiteral("Введите ключ")));
         if (passed) app.quit();
     });

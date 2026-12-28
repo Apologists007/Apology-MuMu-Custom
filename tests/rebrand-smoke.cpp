@@ -6,12 +6,13 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QPluginLoader>
-#include <QSettings>
-#include <QStyleOptionButton>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
+#include <memory>
 #include "../src/profile_path.h"
 
 int main(int argc, char **argv) {
@@ -27,63 +28,72 @@ int main(int argc, char **argv) {
     if (!root.mkdir("XantaresSettingsLab") || profileFile(root) != oldProfile) return 3;
     if (!root.mkdir("Apology") || profileFile(root) != newProfile) return 4;
 
-    QSettings settings(profileFile(),QSettings::IniFormat);
-    const QString fpsOption="performance/settingsFps";
-    struct Restore {
-        QSettings &settings;
-        QString key;
-        QVariant prior;
-        ~Restore() {
-            if (prior.isValid()) settings.setValue(key,prior);
-            else settings.remove(key);
-            settings.sync();
-        }
-    } restore{settings,fpsOption,settings.value(fpsOption)};
+    QWidget overlay;
+    overlay.setObjectName("RestartConfirmationOverlay");
+    overlay.setWindowTitle("XANTARES - XANTARES");
+    auto *row = new QVBoxLayout(&overlay);
+    QLabel message("<a href='https://example.test/XANTARES'>XANTARES — Restart?</a>", &overlay);
+    message.setToolTip("<b>Restart XANTARES</b>");
+    row->addWidget(&message);
+    overlay.show();
 
+    QPluginLoader loader(app.applicationDirPath() + "/ApologyPlugin.dll");
+    std::unique_ptr<QObject> plugin;
     if (QApplication::applicationDisplayName() != "Apology") {
         if (app.arguments().contains("--require-autoload")) return 5;
-        QPluginLoader loader(app.applicationDirPath() + "/ApologyPlugin.dll");
         const auto keys = loader.metaData().value("MetaData").toObject().value("Keys").toArray();
         if (keys.size() != 1 || keys.first().toString() != "apology") return 5;
         auto *factory = qobject_cast<QGenericPlugin *>(loader.instance());
-        if (!factory || !factory->create("apology", {})) return 6;
+        if (!factory) return 6;
+        plugin.reset(factory->create("apology", {}));
+        if (!plugin) return 6;
     }
-    if (QApplication::applicationDisplayName() != "Apology") return 7;
+    if (QApplication::applicationDisplayName() != "Apology" || app.windowIcon().isNull()) return 7;
 
-    QWidget overlay;
-    overlay.setObjectName("RestartConfirmationOverlay");
-    overlay.setWindowTitle("XANTARES");
-    QLabel message("<a href='https://example.test/XANTARES'>XANTARES — Restart?</a>", &overlay);
-    message.setToolTip("<b>Restart XANTARES</b>");
-    overlay.show();
     app.processEvents();
     if (overlay.windowTitle() != "Apology") return 8;
     if (message.text() != "<a href='https://example.test/XANTARES'>Apology — Restart?</a>") return 9;
     if (message.toolTip() != "<b>Restart Apology</b>") return 10;
 
-    QWidget engineSettings;
-    engineSettings.setStyleSheet("QCheckBox::indicator {width: 0px; height: 0px; background: transparent;}");
-    QVBoxLayout layout(&engineSettings);
-    QCheckBox nativeFps(QStringLiteral("Показывать FPS"),&engineSettings);
+    QCheckBox nativeFps(QStringLiteral("Показывать FPS"),&overlay);
     nativeFps.setObjectName("EngineShowFps");
     nativeFps.setChecked(true);
-    layout.addWidget(&nativeFps);
-    engineSettings.show();
+    row->addWidget(&nativeFps);
+    nativeFps.show();
+    if (overlay.findChild<QCheckBox *>("ApologyShowFps") || !nativeFps.isChecked()) return 11;
+
+    QMessageBox error(QMessageBox::Warning,"XANTARES — Error","Restart XANTARES",QMessageBox::Ok);
+    error.setInformativeText("See C:\\ProgramData\\XANTARES\\Logs");
+    error.setDetailedText("XANTARES stopped. See https://example.test/XANTARES and XANTARES.exe");
+    error.show();
+    if (error.windowTitle() != "Apology — Error" || error.text() != "Restart Apology" ||
+        error.informativeText() != "See C:\\ProgramData\\XANTARES\\Logs" ||
+        error.detailedText() != "Apology stopped. See https://example.test/XANTARES and XANTARES.exe" ||
+        error.icon() != QMessageBox::Warning || error.windowIcon().isNull()) return 12;
+
+    QMenu menu("XANTARES",&overlay);
+    auto *action = menu.addAction("Close XANTARES");
+    action->setToolTip("Close XANTARES");
+    action->setData("XANTARES");
+    menu.show();
+    if (menu.title() != "Apology" || action->text() != "Close Apology" ||
+        action->toolTip() != "Close Apology" || action->data().toString() != "XANTARES") return 13;
+    action->setText("Restart XANTARES");
+    if (action->text() != "Restart Apology") return 14;
+
+    const QString notice = QStringLiteral("© 2026 XANTARES · BlueStacks copyright notice");
+    message.setText(notice);
+    message.grab();
+    if (message.text() != notice) return 15;
+    message.setText("XANTARES started");
+    message.grab();
+    if (message.text() != "Apology started") return 16;
+
+    QWidget loading;
+    loading.setObjectName("AppLaunchBackdrop");
+    loading.resize(420,240);
+    loading.show();
     app.processEvents();
-    auto *fps=engineSettings.findChild<QCheckBox *>("ApologyShowFps");
-    if (!fps || !fps->isChecked() || !fps->isVisible() || nativeFps.isChecked() || nativeFps.isVisible()) return 11;
-    if (layout.indexOf(fps)!=0 || !settings.value(fpsOption).toBool()) return 12;
-    QStyleOptionButton indicator;
-    indicator.initFrom(fps);
-    indicator.text=fps->text();
-    const auto bounds=fps->style()->subElementRect(QStyle::SE_CheckBoxIndicator,&indicator,fps);
-    if (bounds.width()<14 || bounds.height()<14) return 14;
-    const auto checked=fps->grab().toImage();
-    fps->click();
-    if (fps->isChecked() || nativeFps.isChecked() || settings.value(fpsOption).toBool()) return 13;
-    const auto unchecked=fps->grab().toImage();
-    // The indicator must paint visibly in both states, even under the engine stylesheet.
-    const auto point=(QPointF(bounds.center())*checked.devicePixelRatio()).toPoint();
-    if (!checked.rect().contains(point) || !unchecked.rect().contains(point) ||
-        checked.pixelColor(point)==unchecked.pixelColor(point) || unchecked.pixelColor(point).alpha()==0) return 15;
+    const auto frame=loading.grab().toImage();
+    if (frame.isNull() || frame.pixelColor(210,48)==frame.pixelColor(165,48)) return 17;
 }
