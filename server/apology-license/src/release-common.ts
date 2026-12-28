@@ -11,6 +11,7 @@ export const objectKey = (version: string, sha256: string) => `releases/${versio
 export type Release = {
  id: string; version: string; bytes: number; sha256: string; manifest: string;
  etag: string | null; state: string; published_at: number | null; revision: number;
+ pilot_license_id: string | null;
 };
 export type ReleaseTrust = { RELEASE_PUBLIC?: string; RELEASE_KID?: string; RELEASE_AUD?: string };
 export async function manifest(token: unknown, trust: ReleaseTrust) {

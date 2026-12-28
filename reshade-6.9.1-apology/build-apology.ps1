@@ -34,13 +34,17 @@ try {
         $cargo = (Get-Command cargo.exe -ErrorAction Stop).Source
         $crate = Join-Path $PSScriptRoot 'source\vulkan\ghostframe\Cargo.toml'
         $cargoOutput = Join-Path $build 'ghostframe'
-        $originalRustFlags = $env:RUSTFLAGS
+        $originalEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
         try {
-            $env:RUSTFLAGS = ("$originalRustFlags -C target-feature=+crt-static").Trim()
+            $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+            $flags = if ($null -ne $originalEncodedFlags) { $originalEncodedFlags -split [char]31 } else { $env:RUSTFLAGS -split '\s+' }
+            $flags = @($flags | Where-Object { $_ }) + @('-C', 'target-feature=+crt-static',
+                "--remap-path-prefix=$([IO.Path]::GetFullPath($cargoHome))=/cargo", "--remap-path-prefix=$root=/apology")
+            $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
             & $cargo build --locked --release --manifest-path $crate --target-dir $cargoOutput
             if ($LASTEXITCODE) { throw 'Ghostframe build failed' }
         } finally {
-            $env:RUSTFLAGS = $originalRustFlags
+            $env:CARGO_ENCODED_RUSTFLAGS = $originalEncodedFlags
         }
         $frameGenerationLib = Join-Path $cargoOutput 'release\apology_ghostframe.lib'
     }

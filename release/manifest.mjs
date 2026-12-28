@@ -81,11 +81,12 @@ function checkSecrets(bytes, path, privateMaterial) {
     const checks = [
         /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*[A-Za-z0-9+/]{24,}/,
         /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])|(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})/,
+        /[A-Z]:[\\/]Users[\\/](?!(?:Default|Public)[\\/])[^\\/\x00-\x1f]+[\\/]/i,
     ];
     const views = [bytes.toString('latin1'), bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le')];
     if (privateMaterial.some(pattern => bytes.includes(pattern)) ||
         views.some(view => checks.some(pattern => pattern.test(view)))) {
-        throw new Error(`Potential private key or credential in release file: ${path}`);
+        throw new Error(`Potential private key, credential or user profile path in release file: ${path}`);
     }
 }
 

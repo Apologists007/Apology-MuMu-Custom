@@ -13,7 +13,7 @@ export const reserved = async (d: DB) =>
  (await first<{bytes: number}>(d, "SELECT coalesce(sum(bytes),0) bytes FROM releases WHERE state<>'purged'"))!.bytes;
 export function releaseView(r: Release) {
  return {id: r.id, version: r.version, bytes: r.bytes, sha256: r.sha256, uploaded: r.etag !== null,
-  state: r.state, published_at: r.published_at, revision: r.revision};
+  state: r.state, published_at: r.published_at, revision: r.revision, pilot_license_id: r.pilot_license_id};
 }
 
 export async function prepareRelease(d: DB, env: Env, method: string, parts: string[], o: Obj): Promise<Mutation> {
@@ -29,16 +29,19 @@ export async function prepareRelease(d: DB, env: Env, method: string, parts: str
    statements: [q(d, "UPDATE release_control SET enabled=?,revision=? WHERE id=1", result.enabled, result.revision)]};
  }
  if (method === "POST") {
-  exact(o, ["manifest"]);
+  const scoped = Object.hasOwn(o, "pilot_license_id");
+  exact(o, scoped ? ["manifest", "pilot_license_id"] : ["manifest"]);
+  const pilot = scoped ? id(o.pilot_license_id) : null;
   const m = await manifest(o.manifest, env);
-  if ((!m.test && env.RELEASE_TEST_ONLY !== "0") || m.created_at>now()+60) return invalid();
+  if ((!m.test && pilot === null && env.RELEASE_TEST_ONLY !== "0") || m.created_at>now()+60) return invalid();
+  if (pilot && !await first(d, "SELECT license_id FROM grants WHERE license_id=? AND product='apology.windows'", pilot)) return invalid();
   if (await reserved(d)+m.bytes>storageCap) return conflict("Storage budget exceeded.");
   const release: Release = {id: uuid(), version: m.version, bytes: m.bytes, sha256: m.sha256,
-   manifest: m.signed, etag: null, state: "draft", published_at: null, revision: 1};
+   manifest: m.signed, etag: null, state: "draft", published_at: null, revision: 1, pilot_license_id: pilot};
   const result = releaseView(release);
   return {...base, status: 201, action: "release.reserve", scope: release.id, result, after: result,
-   statements: [q(d, "INSERT INTO releases VALUES(?,?,?,?,?,NULL,'draft',NULL,1)", release.id, release.version,
-    release.bytes, release.sha256, release.manifest)]};
+   statements: [q(d, `INSERT INTO releases(id,version,bytes,sha256,manifest,state,revision,pilot_license_id)
+    VALUES(?,?,?,?,?,'draft',1,?)`, release.id, release.version, release.bytes, release.sha256, release.manifest, pilot)]};
  }
  const old = await releaseRecord(d, i);
  const oldView = releaseView(old);

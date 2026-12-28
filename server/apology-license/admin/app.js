@@ -121,13 +121,13 @@ async function showReleases(g) {
  const control = await api("/releases/control");
  if (g!==generation) return;
  const summary = panel("Раздача и лимиты");
- summary.append(row(control.enabled?"Раздача включена":"Раздача выключена",
+ summary.append(row(control.enabled?"Общая раздача включена":"Общая раздача выключена",
   "Зарезервировано "+formatBytes(control.reserved_bytes)+" из "+formatBytes(control.storage_limit)));
  summary.append(row("Сегодня по UTC",
   "Сессии "+control.usage.sessions+"/"+control.daily_limits.sessions+" · чтения "+control.usage.reads+"/"+control.daily_limits.reads+
   " · разрешено "+formatBytes(control.usage.authorized_bytes)));
  if (control.can_manage) {
-  const label = control.enabled?"Остановить раздачу":"Разрешить раздачу";
+  const label = control.enabled?"Остановить общую раздачу":"Разрешить общую раздачу";
   summary.append(btn(label,()=>confirmEdit(label,()=>{
    const why=reason();
    return ()=>({enabled:!control.enabled,expected_revision:control.revision,reason:why.value});
@@ -137,7 +137,8 @@ async function showReleases(g) {
  content.append(summary,list);
  await appendPages(list,"/releases",release=>{
   const label=releaseStates[release.state];
-  const subtitle=[label,formatBytes(release.bytes),release.published_at?date(release.published_at):"Дата публикации отсутствует"].join(" · ");
+  const scope=release.pilot_license_id?"Доступ по одной лицензии":"Общая раздача";
+  const subtitle=[label,scope,formatBytes(release.bytes),release.published_at?date(release.published_at):"Дата публикации отсутствует"].join(" · ");
   const actions=el("div","actions");
   if (control.can_manage) {
    actions.append(btn("Загрузки",()=>{current={type:"downloads",id:release.id,version:release.version};return refresh()}));

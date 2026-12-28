@@ -75,9 +75,14 @@ if (command==="monitor") {
  if(bytes>=cap) process.exitCode=2;
 } else if (command==="publish") {
  const [, , , manifestPath, archivePath, publicPem, kid, aud] = process.argv;
+ const mode = process.argv[8];
+ const pilot = mode === "--pilot" ? process.argv[9] : null;
+ if ((mode && !["--commercial", "--pilot"].includes(mode)) ||
+     (mode === "--pilot" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(pilot ?? "")) ||
+     process.argv.length > (pilot ? 10 : mode ? 9 : 8)) throw Error("Invalid release mode or pilot license ID");
  const archive=resolve(archivePath);
  const token=(await readFile(manifestPath,"utf8")).trim();
- const m=verifyManifest(token,createPublicKey(await readFile(publicPem)),kid,aud,process.argv[8]!=="--commercial");
+ const m=verifyManifest(token,createPublicKey(await readFile(publicPem)),kid,aud,!mode);
  if((await stat(archive)).size!==m.bytes || await fileDigest(archive)!==m.sha256) throw Error("Archive integrity check failed");
  const origin = new URL(process.env.APOLOGY_ADMIN_ORIGIN??"");
  const access = process.env.APOLOGY_RELEASE_ACCESS_TOKEN;
@@ -109,9 +114,10 @@ if (command==="monitor") {
   throw Error("R2 objects and storage reservations differ. Reconcile before publishing");
  if (!draft) {
   if (existing) throw Error("Object exists without a reservation. Reconcile the bucket first");
-  draft=await admin("/releases","POST",{manifest:token,reason:"Reserve storage for signed test archive"});
+  draft=await admin("/releases","POST",{manifest:token,reason:"Reserve storage for signed archive",
+   ...(pilot ? {pilot_license_id:pilot} : {})});
  }
- if(draft.sha256!==m.sha256 || draft.bytes!==m.bytes || !["draft","published"].includes(draft.state))
+ if(draft.sha256!==m.sha256 || draft.bytes!==m.bytes || (draft.pilot_license_id??null)!==pilot || !["draft","published"].includes(draft.state))
   throw Error("Version already registered with different bytes or an incompatible state");
  if(!existing) {
   if(draft.uploaded) throw Error("Sealed object missing. Investigate storage");
@@ -137,5 +143,5 @@ if (command==="monitor") {
   await rm(scratch,{recursive:true,force:true});
  }
 } else {
- throw Error("Usage: release-r2.mjs monitor | publish MANIFEST ARCHIVE PUBLIC_PEM KID AUD");
+ throw Error("Usage: release-r2.mjs monitor | publish MANIFEST ARCHIVE PUBLIC_PEM KID AUD [--commercial | --pilot LICENSE_ID]");
 }

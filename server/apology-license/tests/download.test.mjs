@@ -48,15 +48,16 @@ test("private R2 delivery through named Service Binding", async t => {
  }
  const json = async (p,s) => (await status(p,s)).json();
  const patch = (path,body) => adm(path,"PATCH",{...body,reason:"Delivery test"});
- const device=ec(), other=ec(), jwk=device.publicKey.export({format:"jwk"});
- const raw=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,"base64url"),Buffer.from(jwk.y,"base64url")]).toString("base64url");
+ const device=ec(), other=ec();
  const grant={product,expires_at:null,features:["win.core"],max_devices:1};
  const customer=await json(adm("/customers","POST",{reference:"release-fixture",email:null}),201);
  const issued=await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
- async function exchange(activation) {
+ async function exchange(activation, currentDevice=device, currentLicense=issued) {
+  const jwk=currentDevice.publicKey.export({format:"jwk"});
+  const raw=Buffer.concat([Buffer.from([4]),Buffer.from(jwk.x,"base64url"),Buffer.from(jwk.y,"base64url")]).toString("base64url");
   const c=await json(lic("/v1/challenges",activation?{op:"refresh",product,build:1,activation_id:activation}:
-   {op:"activate",product,build:1,provider:"windows_software",device_key:raw,license_key:issued.license_key}),201);
-  const sig=proof(device,["APOLOGY-DEVICE-PROOF-V1",c.aud,c.op,c.product,c.build,c.challenge_id,c.nonce,c.device_thumbprint,c.activation_id??"-",c.expires_at]);
+   {op:"activate",product,build:1,provider:"windows_software",device_key:raw,license_key:currentLicense.license_key}),201);
+  const sig=proof(currentDevice,["APOLOGY-DEVICE-PROOF-V1",c.aud,c.op,c.product,c.build,c.challenge_id,c.nonce,c.device_thumbprint,c.activation_id??"-",c.expires_at]);
   const result=await json(lic("/v1/exchanges",{challenge_id:c.challenge_id,proof:sig}),200);
   return {challenge:c.challenge_id,...JSON.parse(Buffer.from(result.decision.split(".")[1],"base64url"))};
  }
@@ -161,5 +162,35 @@ test("private R2 delivery through named Service Binding", async t => {
   const got=await json(adm("/releases/control"),200);
   assert.equal(got.enabled,0);
   assert.equal(got.usage.sessions,3);
+ });
+
+ await t.test("a scoped release is available only to its designated license", async () => {
+  const pilotDevice=ec();
+  const pilotLicense=await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
+  const version="1.2.4";
+  const [header]=signed.split(".");
+  const input=header+"."+encode({...payload,version,test:false});
+  const token=input+"."+sign(null,Buffer.from(input),keys.privateKey).toString("base64url");
+  await status(register(token),400);
+  await status(adm("/releases","POST",{manifest:token,pilot_license_id:randomUUID()}),400);
+  let pilot=await json(adm("/releases","POST",{manifest:token,pilot_license_id:pilotLicense.license.id}),201);
+  assert.equal(pilot.pilot_license_id,pilotLicense.license.id);
+  const stored=await bucket.put(`releases/${version}/${pilot.sha256}.zip`,file,{storageClass:"Standard"});
+  pilot=await json(patch("/releases/"+pilot.id+"/seal",{etag:stored.etag,expected_revision:pilot.revision}),200);
+  pilot=await json(patch("/releases/"+pilot.id,{state:"published",expected_revision:pilot.revision}),200);
+  const allowed=await exchange(undefined,pilotDevice,pilotLicense);
+  const ordinary=await exchange(undefined,other,await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201));
+  await status(open(ordinary.challenge,other,version),503,"DOWNLOADS_DISABLED");
+  await status(open(ordinary.challenge,other),503,"DOWNLOADS_DISABLED");
+  const scoped=await json(open(allowed.challenge,pilotDevice),201);
+  assert.equal(scoped.version,version);
+  const bytes=await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),206);
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),file.subarray(0,10));
+  pilot=await json(patch("/releases/"+pilot.id,{state:"paused",expected_revision:pilot.revision}),200);
+  await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),403,"DOWNLOAD_DENIED");
+  pilot=await json(patch("/releases/"+pilot.id,{state:"published",expected_revision:pilot.revision}),200);
+  control=await json(patch("/releases/control",{enabled:true,expected_revision:control.revision}),200);
+  await status(open(ordinary.challenge,other,version),404,"RELEASE_UNAVAILABLE");
+  assert.equal((await json(open(ordinary.challenge,other),201)).version,release.version);
  });
 });
