@@ -52,6 +52,7 @@ public:
             dialog->setWindowModality(Qt::ApplicationModal);
             dialog->setObjectName("ApologyLicenseDialog");
             dialog->setWindowTitle(QStringLiteral("Лицензия Apology"));
+            dialog->setWindowIcon(apologyWindowIcon());
             dialog->setMinimumWidth(420);
             auto *style = new gothic::Style(QStyleFactory::create(QStringLiteral("Fusion")));
             style->setParent(dialog);
@@ -168,6 +169,8 @@ private:
             return QStringLiteral("Сервер не смог выполнить запрос.");
         case Status::unavailable:
             if (result.code=="NETWORK_TIMEOUT") return QStringLiteral("Время ожидания ответа сервера истекло.");
+            if (result.code=="SERVICE_UNAVAILABLE")
+                return QStringLiteral("Сервер лицензий Apology временно недоступен. Повторите попытку позже.");
             return QStringLiteral("Сервер лицензий недоступен. Проверьте подключение к интернету.");
         case Status::invalid_response:
         case Status::invalid_signature: return QStringLiteral("Не удалось подтвердить ответ сервера лицензий.");

@@ -836,7 +836,7 @@ private:
             if (home && apology_training::requestLaunch(home,method)) return;
         }
         QMessageBox::warning(panel ? panel.data() : main.data(), QStringLiteral("Тренировки"),
-            QStringLiteral("Штатный запуск приложений XANTARES недоступен."));
+            QStringLiteral("Не удалось открыть Apology Training через эмулятор."));
     }
 
     void toggle() {

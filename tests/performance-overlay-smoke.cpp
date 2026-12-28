@@ -24,17 +24,52 @@ int main(int argc,char **argv) {
         !(ApologyHotkey::keyboard(bindSequence("Ctrl+3"),true)==ApologyHotkey{'3',MOD_CONTROL}) ||
         ApologyHotkey::keyboard(bindSequence("Win+Ctrl+Num3")).key) return 20;
     QSettings settings(profileFile(),QSettings::IniFormat);
-    const auto prior=settings.value("performance/options");
     struct Reset {
         QSettings &settings;
+        QString key;
         QVariant previous;
         ~Reset() {
-            if (previous.isValid()) settings.setValue("performance/options",previous);
-            else settings.remove("performance/options");
+            if (previous.isValid()) settings.setValue(key,previous);
+            else settings.remove(key);
             settings.sync();
         }
-    } reset{settings,prior};
+    } reset{settings,"performance/options",settings.value("performance/options")},
+      resetFps{settings,"performance/settingsFps",settings.value("performance/settingsFps")};
     if (!Options{}.save()) return 1;
+    {
+        QuickMenuController quickController(true);
+        QWidget engineSettings;
+        engineSettings.setStyleSheet("QCheckBox::indicator {width: 0px; height: 0px; background: transparent;}");
+        QVBoxLayout layout(&engineSettings);
+        QCheckBox nativeFps(QStringLiteral("Показывать FPS"),&engineSettings);
+        nativeFps.setObjectName("EngineShowFps");
+        nativeFps.setChecked(true);
+        layout.addWidget(&nativeFps);
+        engineSettings.show();
+        QEvent shown(QEvent::Show);
+        quickController.setLicensed(true,true,false,false,false);
+        quickController.handle(&nativeFps,&shown);
+        app.processEvents();
+        auto *fps=engineSettings.findChild<QCheckBox *>("ApologyShowFps");
+        if (!fps || !fps->isChecked() || !fps->isVisible() || nativeFps.isChecked() ||
+            nativeFps.isVisible() || layout.indexOf(fps)!=0 || !settings.value("performance/settingsFps").toBool())
+            return 24;
+        QStyleOptionButton indicator;
+        indicator.initFrom(fps);
+        indicator.text=fps->text();
+        const auto bounds=fps->style()->subElementRect(QStyle::SE_CheckBoxIndicator,&indicator,fps);
+        const auto checked=fps->grab().toImage();
+        fps->click();
+        const auto unchecked=fps->grab().toImage();
+        const auto point=(QPointF(bounds.center())*checked.devicePixelRatio()).toPoint();
+        if (bounds.width()<14 || bounds.height()<14 || !checked.rect().contains(point) ||
+            !unchecked.rect().contains(point) || checked.pixelColor(point)==unchecked.pixelColor(point) ||
+            unchecked.pixelColor(point).alpha()==0 || fps->isChecked() || nativeFps.isChecked() ||
+            settings.value("performance/settingsFps").toBool()) return 25;
+        quickController.setLicensed(false,false,false,false,false);
+        if (engineSettings.findChild<QCheckBox *>("ApologyShowFps") || !nativeFps.isVisible() ||
+            !nativeFps.isChecked()) return 26;
+    }
     Controller controller;
     QWidget host;
     host.resize(850,600);
