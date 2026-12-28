@@ -186,7 +186,7 @@ try {
   });
   if (environment === 'prod') {
     const expiresAt = grant.expires_at + 900;
-    license = await changeGrant('active', { expires_at: expiresAt, features: ['win.core', 'win.capture'] });
+    license = await changeGrant('active', { expires_at: expiresAt, features: ['win.capture', 'win.core'] });
     const updated = license.grants.find(item => item.product === windows);
     assert.equal(updated.expires_at, expiresAt);
     assert.ok(updated.features.includes('win.capture'));
