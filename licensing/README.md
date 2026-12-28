@@ -28,7 +28,7 @@
 
 ## Векторы backend
 
---vector принимает один UTF-8 JSON-манифест Windows v1. В манифест переносятся поля из внешних fixtures/v1 по этой карте.
+`--vector` принимает оригинальный UTF-8 `fixtures/v1/vectors.json` из backend и проверяет Windows-векторы `allow` и `deny`. Режим также принимает отдельный манифест Windows v1, который экспортирует `--self-test`.
 
 | Поле | Источник |
 | --- | --- |
@@ -40,8 +40,21 @@
 | proof | P1363 в B64u из POST /v1/exchanges |
 | transcript_hex | Точные байты PoP в нижнем регистре hex |
 
-Вектор проверяется в apology.license.test на подписанном issued_at. Независимая проверка PoP использует импорт открытой точки и BCryptVerifySignature. Встроенный экспорт --self-test показывает структуру манифеста. Для проверки совместимости нужен вектор из независимого backend или staging с тестовым aud.
+Вектор проверяется в `apology.license.test` на подписанном `issued_at`. Проверка PoP использует импорт открытой точки и `BCryptVerifySignature`.
+
+## Сквозная проверка с backend
+
+После сборки стенда и установки зависимостей backend через `npm ci` запустите из корня Windows worktree.
+
+~~~powershell
+node licensing/tests/backend.mjs --local C:\Apology-License-Server\apology-license
+node licensing/tests/backend.mjs --local C:\Apology-License-Server\apology-license --software-key
+~~~
+
+Локальный запуск использует отдельный Miniflare/Workers и временную D1. Запросы стенда по HTTP передаёт тестовый runner, а подписи и кеш обрабатывает Windows-библиотека. Runner проверяет активацию, точный повтор после потери ответа D1, refresh, отзыв, восстановление, сброс, отказ старому ключу, активацию новым ключом и истечение автономного доступа при виртуальном ходе времени.
+
+Режим `--staging` принимает путь к публичному `client-public.json`. Стенд подключается к API через WinHTTP и системную TLS-проверку. Для операций панели runner читает из окружения `APOLOGY_STAGING_ACCESS_COOKIE` с действующим сеансом Cloudflare Access для hostname панели и ролью `owner`. Передайте сеанс локально в окружении процесса. Runner создаёт тестовую запись с уникальным `windows-lab-…` и отключает её после прогона.
 
 ## Границы проверки
 
-Стенд проверяет локальную часть контракта на временном issuer. Экспортированный тестовый вектор прошёл отдельную сверку Ed25519, thumbprint и P-256 proof через Node Web Crypto. Проверка production-конфигурации, Cloudflare staging, двусторонние общие fixtures/v1, Windows 11 и VM без TPM требуют отдельной приёмки. В WinHTTP проверялись установка HTTPS-соединения и обработка редиректа на GET. Полный POST с реальным API и негативные случаи цепочки TLS требуют тестового сервиса.
+На Windows 10 22H2 исходные fixtures и сквозной локальный прогон прошли с TPM и программным CNG. Экспортированный Windows-вектор отдельно прошёл проверку Ed25519, thumbprint и P-256 proof через Node Web Crypto. Cloudflare staging, полный POST по WinHTTP TLS, Windows 11 и VM без TPM требуют отдельного прогона.

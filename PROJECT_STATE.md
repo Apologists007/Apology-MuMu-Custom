@@ -17,4 +17,4 @@
 
 ## Автономное лицензирование Windows
 
-В licensing/ есть клиентская библиотека Windows x64 C++17 и консольный стенд для API v1. Реализованы P‑256 через CNG, подписанные Ed25519 keyset и решения, локальные права, DPAPI CurrentUser и асинхронный обмен через WinHTTP. Стенд прошёл на Windows 10 22H2 с TPM и программным KSP в тестовом профиле. Совместимость с backend staging и Windows 11 остаётся на приёмку. [Сборка, тесты и использование](licensing/README.md).
+В licensing/ есть клиентская библиотека Windows x64 C++17 и консольный стенд для API v1. Реализованы P‑256 через CNG, подписанные Ed25519 keyset и решения, локальные права, DPAPI CurrentUser и асинхронный обмен через WinHTTP. На Windows 10 22H2 стенд прошёл исходные Windows fixtures/v1 и сквозной сценарий с backend Workers/D1 для TPM и программного CNG. Cloudflare staging и Windows 11 остаются на приёмку. [Сборка, тесты и использование](licensing/README.md).

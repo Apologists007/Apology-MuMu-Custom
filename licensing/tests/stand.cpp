@@ -127,18 +127,18 @@ public:
 
 class Profile {
 public:
-    Profile()
+    explicit Profile(Environment environment = Environment::test) : aud_(audience(environment))
     {
         std::array<unsigned char, 12> random{};
         randombytes_buf(random.data(), random.size());
         label = "lab-" + to_hex({reinterpret_cast<const char*>(random.data()), random.size()});
-        path = profile_path(Environment::test, label);
+        path = profile_path(environment, label);
     }
 
     ~Profile()
     {
         if (label.rfind("lab-", 0) != 0) return;
-        const auto name = key_name(aud, label);
+        const auto name = key_name(aud_, label);
         for (const auto* provider : {MS_KEY_STORAGE_PROVIDER, MS_PLATFORM_CRYPTO_PROVIDER}) {
             NCRYPT_PROV_HANDLE handle = 0;
             if (NCryptOpenStorageProvider(&handle, provider, 0) != ERROR_SUCCESS) continue;
@@ -160,6 +160,9 @@ public:
 
     std::string label;
     std::filesystem::path path;
+
+private:
+    std::string aud_;
 };
 
 enum class Corruption { none, signature, foreign_device, wrong_challenge, wrong_aud, duplicate };
@@ -347,7 +350,7 @@ void put_file(const std::filesystem::path& path, const std::string& bytes)
     test(static_cast<bool>(out), "fixture file written");
 }
 
-void import_vector(const Json& vector)
+Decision import_vector(const Json& vector)
 {
     fields(vector, {"root_kid", "root_public_key", "keyset", "decision", "keyset_generation",
                     "device_key", "challenge", "proof", "transcript_hex"});
@@ -369,6 +372,30 @@ void import_vector(const Json& vector)
          (!act || decision.activation == *act) && valid_at(keys, decision.issued) &&
          decision.generation == integer(vector.at("keyset_generation"), 1, max_counter) &&
          c.expires - challenge_ttl <= decision.issued && decision.issued < c.expires, "external signed context");
+    return decision;
+}
+
+void import_vectors(const Json& document)
+{
+    if (!document.contains("devices")) {
+        (void)import_vector(document);
+        pass("imported v1 vector");
+        return;
+    }
+
+    const auto& device = document.at("devices").at("windows");
+    for (const std::string kind : {"allow", "deny"}) {
+        const auto& response = device.at(kind + "_response");
+        const auto decision = import_vector({
+            {"root_kid", document.at("root_kid")}, {"root_public_key", document.at("root_public_key")},
+            {"keyset", document.at("keyset_response").at("keyset")}, {"decision", response.at("decision")},
+            {"keyset_generation", response.at("keyset_generation")}, {"device_key", device.at("device_key")},
+            {"challenge", device.at("challenge")}, {"proof", device.at("proof_p1363")},
+            {"transcript_hex", device.at("proof_transcript_hex")},
+        });
+        test(decision.reason.empty() == (kind == "allow"), "backend vector decision kind");
+        std::cout << "PASS original fixtures/v1 Windows " << kind << ": keyset, decision, transcript and P1363\n";
+    }
 }
 
 void lifecycle(const std::optional<std::filesystem::path>& export_path)
@@ -642,6 +669,89 @@ void platform_selection_and_urls()
     pass("HTTPS origin validation");
 }
 
+Json read_command()
+{
+    std::string line;
+    if (!std::getline(std::cin, line)) throw std::runtime_error("backend test input closed");
+    return parse(line, keyset_limit + lease_limit + 4096);
+}
+
+void send_message(const Json& message)
+{
+    std::cout << message.dump() << std::endl;
+}
+
+// The runner relays only local test requests. Staging calls WinHTTP directly.
+class BackendRelay final : public Transport {
+public:
+    Response send(Route route, const std::string& body, std::size_t limit) override
+    {
+        const char* path = route == Route::keyset ? "/v1/keyset" :
+            (route == Route::exchanges ? "/v1/exchanges" : "/v1/challenges");
+        send_message({{"route", path}, {"body", body}, {"limit", limit}});
+        const auto reply = read_command();
+        return {reply.at("status").get<unsigned>(), reply.at("body").get<std::string>(),
+                reply.at("content_type").get<std::string>(), reply.at("request_id").get<std::string>(),
+                reply.at("retry_after").get<std::string>(), reply.at("rejected").get<bool>()};
+    }
+};
+
+class BackendClock final : public TestClock {
+public:
+    ClockSample sample() const override
+    {
+        const auto sample = windows_clock();
+        return {sample.unix_ms + offset, sample.monotonic_ms + offset};
+    }
+
+    Time offset = 0;
+};
+
+void backend_session()
+{
+    const auto settings = read_command();
+    Config config;
+    const auto configured_aud = settings.at("aud").get<std::string>();
+    const bool local = configured_aud == audience(Environment::test);
+    config.environment = local ? Environment::test : Environment::staging;
+    test(configured_aud == audience(config.environment), "backend stand only supports test and staging");
+    config.build = settings.at("build").get<std::uint32_t>();
+    config.root_kid = settings.at("root_kid").get<std::string>();
+    config.root_public_key = settings.at("root_public_key").get<std::string>();
+    config.embedded_keyset = settings.at("keyset").get<std::string>();
+    const auto clock = std::make_shared<BackendClock>();
+    if (local) {
+        config.test_clock = clock;
+        config.test_software_key = settings.value("software_key", false);
+        config.transport = std::make_shared<BackendRelay>();
+    } else {
+        const auto origin = settings.at("license_origin").get<std::string>();
+        config.transport = make_https_transport(std::wstring(origin.begin(), origin.end()));
+    }
+
+    Profile initial(config.environment), replacement(config.environment);
+    send_message({{"ready", true}});
+    for (;;) {
+        const auto command = read_command();
+        const auto action = command.at("action").get<std::string>();
+        if (action == "exit") return;
+        config.profile = command.value("replacement", false) ? replacement.label : initial.label;
+        auto client_config = config;
+        if (action == "check") client_config.transport.reset();
+        Client client(std::move(client_config));
+
+        Result result(Status::invalid_input);
+        if (action == "activate") result = client.activate(command.at("license_key").get<std::string>()).get();
+        else if (action == "refresh") result = client.refresh().get();
+        else if (action == "check") {
+            if (local && command.value("expire", false)) clock->offset = 7 * 24 * 60 * 60 * 1000LL;
+            result = client.check(command.value("capture", false) ? Feature::capture : Feature::core);
+        }
+        send_message({{"status", static_cast<int>(result.status)}, {"code", result.code},
+                      {"activation_id", result.activation_id}});
+    }
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -650,8 +760,7 @@ int wmain(int argc, wchar_t** argv)
         sodium_ready();
         const std::wstring mode = argc > 1 ? argv[1] : L"--self-test";
         if (mode == L"--vector" && argc == 3) {
-            import_vector(parse(file_text(argv[2], keyset_limit + lease_limit + 4096), keyset_limit + lease_limit + 4096));
-            pass("imported v1 vector");
+            import_vectors(parse(file_text(argv[2], keyset_limit + lease_limit + 4096), keyset_limit + lease_limit + 4096));
         } else if (mode == L"--self-test" && argc <= 3) {
             const auto export_path = argc == 3 ? std::optional<std::filesystem::path>(argv[2]) : std::nullopt;
             lifecycle(export_path);
@@ -659,13 +768,16 @@ int wmain(int argc, wchar_t** argv)
             rotation();
             deadlines_and_threads();
             platform_selection_and_urls();
+        } else if (mode == L"--backend-session" && argc == 2) {
+            backend_session();
         } else if (mode == L"--https-get" && argc == 3) {
             auto transport = make_https_transport(argv[2]);
             const auto response = transport->send(Route::keyset, "", keyset_limit);
             test(response.status != 0 && !response.rejected, "HTTPS probe returned an HTTP status with platform TLS");
             std::cout << "HTTPS GET /v1/keyset status " << response.status << '\n';
         } else {
-            std::cerr << "Usage: apology-license-stand [--self-test [export.json] | --vector manifest.json | --https-get ORIGIN]\n";
+            std::cerr << "Usage: apology-license-stand [--self-test [export.json] | --vector manifest.json | "
+                         "--backend-session | --https-get ORIGIN]\n";
             return 2;
         }
         return 0;
