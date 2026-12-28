@@ -57,4 +57,4 @@ node licensing/tests/backend.mjs --local C:\Apology-License-Server\apology-licen
 
 ## Границы проверки
 
-На Windows 10 22H2 исходные fixtures и сквозной локальный прогон прошли с TPM и программным CNG. Экспортированный Windows-вектор отдельно прошёл проверку Ed25519, thumbprint и P-256 proof через Node Web Crypto. Cloudflare staging, полный POST по WinHTTP TLS, Windows 11 и VM без TPM требуют отдельного прогона.
+На Windows 10 22H2 исходные fixtures и сквозной локальный прогон прошли с TPM и программным CNG. Экспортированный Windows-вектор отдельно прошёл проверку Ed25519, thumbprint и P-256 proof через Node Web Crypto. На Cloudflare staging прошли обмены WinHTTP TLS с TPM, включая активацию, refresh, отзыв, сброс и активацию новым ключом. Изменения синтетической лицензии для прогона выполнялись через авторизованный D1 API. Проверка панели с Cloudflare Access, Windows 11 и VM без TPM требует отдельного прогона.
