@@ -14,6 +14,9 @@ reshade::vulkan::command_queue_impl::command_queue_impl(device_impl *device, uin
 	api_object_impl(queue),
 	_device(device),
 	_queue_family_props(queue_family)
+#if APOLOGY_FRAME_GENERATION
+	, _family_index(queue_family_index)
+#endif
 {
 	// Register queue to device (no need to lock, since all command queues are created single threaded in 'vkCreateDevice')
 	_device->_queues.push_back(this);

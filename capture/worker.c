@@ -196,9 +196,12 @@ static void DrainAudio(void)
     }
 }
 
+int apology_capture_authorized(void);
+
 int wmain(int argc, wchar_t **argv)
 {
     if (argc != 10) return 2;
+    if (!apology_capture_authorized()) return 13;
     root = (HWND)(UINT_PTR)_wcstoui64(argv[1], NULL, 16);
     canvas = (HWND)(UINT_PTR)_wcstoui64(argv[2], NULL, 16);
     DWORD parent = wcstoul(argv[3], NULL, 10);

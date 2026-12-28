@@ -979,7 +979,7 @@ void reshade::runtime::on_present()
 	_last_frame_duration = current_time - _last_present_time; _last_present_time = current_time;
 
 #if RESHADE_GUI
-	if (!_apology_capture.empty())
+	if (!_apology_capture.empty() || _apology_thumbnail_write.valid())
 		capture_apology_thumbnail();
 
 	// Draw overlay

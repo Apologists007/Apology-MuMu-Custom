@@ -1,0 +1,104 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace apology::licensing {
+
+enum class Environment { production, staging, test };
+enum class Feature { core, capture, performance, sounds, reshade_extras, frame_generation, training_desktop };
+
+enum class Status {
+    allowed, denied, feature_missing, expired, update_required, not_activated,
+    device_unavailable, clock_untrusted, storage_error, rollback, invalid_response,
+    invalid_signature, invalid_input, server_error, unavailable, backoff, busy, not_due
+};
+
+constexpr std::uint32_t feature_bit(Feature feature)
+{
+    return std::uint32_t{1} << static_cast<unsigned>(feature);
+}
+
+struct Result {
+    Status status;
+    // Validated service error code or signed deny reason. Never includes service messages or secrets.
+    std::string code;
+    std::string activation_id;
+    std::uint32_t min_build = 0;
+    std::uint32_t retry_after = 0;
+    // Local checks only. Deadline uses the Windows GetTickCount64 clock.
+    std::uint32_t features = 0;
+    std::int64_t valid_until_tick = 0;
+    std::string request_id;
+
+    explicit Result(Status value, std::string reason = {}) : status(value), code(std::move(reason)) {}
+};
+
+enum class Route { challenges, exchanges, keyset };
+
+struct Response {
+    unsigned status = 0; // Zero means the answer was lost or the transport failed.
+    std::string body;
+    std::string content_type;
+    std::string request_id;
+    std::string retry_after;
+    bool rejected = false; // The transport received an oversized or malformed response.
+};
+
+class Transport {
+public:
+    virtual ~Transport() = default;
+    // Runs on a worker. Body is empty for GET /v1/keyset.
+    virtual Response send(Route route, const std::string& body, std::size_t response_limit) = 0;
+};
+
+std::shared_ptr<Transport> make_https_transport(const std::wstring& origin);
+
+struct ClockSample {
+    std::int64_t unix_ms;
+    std::int64_t monotonic_ms;
+};
+
+class TestClock {
+public:
+    virtual ~TestClock() = default;
+    virtual ClockSample sample() const = 0; // May be called by both a worker and its caller.
+};
+
+struct Config {
+    Environment environment = Environment::production;
+    std::string profile = "default"; // Lowercase letters, digits, '_' or '-', up to 64 characters.
+    std::uint32_t build = 0;
+    std::string root_kid;
+    std::string root_public_key; // Canonical base64url of the 32-byte release trust anchor.
+    std::string embedded_keyset; // Root-signed compact JWS supplied at release time.
+    std::shared_ptr<Transport> transport;
+    std::shared_ptr<const TestClock> test_clock; // Accepted only for Environment::test.
+    bool test_software_key = false;              // Accepted only for Environment::test.
+};
+
+class Client {
+public:
+    explicit Client(Config config);
+
+    // Do this at a protected operation boundary. It uses local storage and CNG, with no HTTP.
+    Result check(Feature feature) const;
+    Result check_features() const;
+
+    // Wait for completion off the UI/render threads. Destruction can wait for the exchange.
+    std::future<Result> activate(std::string license_key) const;
+    std::future<Result> refresh(std::optional<std::string> activation_id = std::nullopt) const;
+    // Call at startup / in menus. Does not run a timer or daemon.
+    std::future<Result> refresh_if_due() const;
+
+private:
+    struct Impl;
+    std::shared_ptr<Impl> impl_;
+};
+
+} // namespace apology::licensing

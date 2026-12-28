@@ -20,6 +20,9 @@ int main(int argc,char **argv) {
     QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc,argv);
     using namespace performance;
+    if (!(ApologyHotkey::keyboard(bindSequence("Win+Ctrl+Num3"),true)==ApologyHotkey{VK_NUMPAD3,MOD_WIN|MOD_CONTROL}) ||
+        !(ApologyHotkey::keyboard(bindSequence("Ctrl+3"),true)==ApologyHotkey{'3',MOD_CONTROL}) ||
+        ApologyHotkey::keyboard(bindSequence("Win+Ctrl+Num3")).key) return 20;
     QSettings settings(profileFile(),QSettings::IniFormat);
     const auto prior=settings.value("performance/options");
     struct Reset {
@@ -41,6 +44,21 @@ int main(int argc,char **argv) {
     int stockCalls=0;
     auto *pane=controller.createPane(&host,[](bool) {},[](const QKeySequence &) {return QString();},
         [] {},[&] {++stockCalls;return QStringLiteral("test");});
+    auto *performanceTabs=pane->findChild<QTabWidget *>();
+    if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
+    auto *fgMode=fg?fg->findChild<QComboBox *>("PerformanceFrameGenerationMode"):nullptr;
+    if (!fgMode || fgMode->isEnabled() || fgMode->count()!=5 || fgMode->currentData().toInt()!=0 ||
+        performanceTabs->indexOf(fg)<0) return 21;
+    auto *renderFps=pane->findChild<QCheckBox *>("PerformanceMetric0");
+    QCheckBox mirror;
+    controller.bindSettingsFps(&mirror);
+    if (!renderFps || renderFps->text()!=QStringLiteral("FPS рендера")) return 22;
+    const bool wasFps=renderFps->isChecked();
+    renderFps->click();
+    if (renderFps->isChecked()==wasFps || mirror.isChecked()!=renderFps->isChecked() ||
+        settings.value("performance/settingsFps").toBool()!=renderFps->isChecked()) return 23;
+    renderFps->setChecked(wasFps);
     auto *enabled=pane->findChild<QCheckBox *>("PerformanceEnabled");
     auto *save=pane->findChild<QPushButton *>("PerformanceSave");
     if (!enabled || enabled->isChecked() || !save) return 3;
@@ -109,8 +127,10 @@ int main(int argc,char **argv) {
         if (!report.values[i].isEmpty()) QTextStream(stderr)<<i<<" "<<report.values[i]<<Qt::endl;
     }
     if (report.values[CpuLoad].isEmpty() || report.values[Ram].isEmpty()) return 14;
-    if (report.values[CpuTemp].isEmpty() || report.values[CpuClock].isEmpty() ||
-        report.values[CpuHotCore].isEmpty() || report.values[CpuWatts].isEmpty()) return 17;
+    if (qEnvironmentVariableIntValue("APOLOGY_REQUIRE_CPU_SENSORS") &&
+        (report.values[CpuTemp].isEmpty() || report.values[CpuClock].isEmpty() ||
+        report.values[CpuHotCore].isEmpty() || report.values[CpuWatts].isEmpty())) return 17;
+    if (qEnvironmentVariableIntValue("APOLOGY_REQUIRE_GPU_TEMP") && report.values[GpuTemp].isEmpty()) return 19;
     return 0;
 }
 

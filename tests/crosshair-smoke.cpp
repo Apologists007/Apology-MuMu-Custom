@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <cstdio>
+#include "../src/profile_path.h"
 
 class DialogAnswer : public QObject {
 public:
@@ -42,9 +43,7 @@ int main(int argc, char **argv) {
     const auto config = QJsonDocument::fromJson(payload).object();
     if (!config.contains("Color") || !config.value("Thickness").isDouble()) return 1;
 
-    const auto profilePath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                           + "/XantaresSettingsLab/profiles.ini";
-    QSettings settings(profilePath, QSettings::IniFormat);
+    QSettings settings(profileFile(), QSettings::IniFormat);
     const auto previous = settings.value("crosshairs");
     struct Restore {
         QSettings &settings;

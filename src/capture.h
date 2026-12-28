@@ -21,6 +21,7 @@
 #include <QUrl>
 #include <QUuid>
 #include <functional>
+#include "gothic_style.h"
 
 namespace apology_capture {
 
@@ -76,7 +77,14 @@ public:
     QKeySequence bind() const {return shortcut;}
     void normalizeBind(bool valid) {if (!valid) shortcut=QKeySequence(Qt::Key_F9);}
 
+    void setLicensed(bool allowed) {
+        licensed=allowed;
+        if (!licensed) stop();
+        refresh();
+    }
+
     bool start(QWidget *main) {
+        if (!licensed) return fail(tr("Лицензия не включает запись."));
         if (state!=Idle) return false;
         diagnostic.clear();
         HWND root=reinterpret_cast<HWND>(main->effectiveWinId());
@@ -156,6 +164,7 @@ public:
         auto *controls=new QHBoxLayout;
         startButton=new QPushButton(pane);
         startButton->setObjectName("CaptureToggle");
+        startButton->setProperty("accent", true);
         bindButton=new QPushButton(pane);
         bindButton->setObjectName("CaptureBind");
         bindButton->setToolTip(tr("Изменить бинд записи"));
@@ -186,6 +195,7 @@ public:
         bits->setValue(bitrate);
         auto *sound=new QCheckBox(tr("Запись звука игры"),pane);
         sound->setObjectName("CaptureAudio");
+        sound->setProperty("apologySwitch", true);
         sound->setChecked(audio);
         form->addRow(tr("FPS"),rate);
         form->addRow(tr("Разрешение"),size);
@@ -224,7 +234,8 @@ public:
         connect(choose,&QPushButton::clicked,pane,[this,pane,modal=std::move(modal)] {
             modal(true);
             const QString initial=QDir(folder).exists() ? folder : QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial);
+            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial,
+                QFileDialog::ShowDirsOnly|QFileDialog::DontUseNativeDialog);
             if (!selected.isEmpty()) save("folder",folder=selected);
             modal(false);
             refresh();
@@ -244,6 +255,7 @@ public:
     }
 
 private:
+    bool licensed=true;
     enum State { Idle, Starting, Recording, Stopping };
 
     void save(const QString &key,const QVariant &value) {
@@ -267,6 +279,7 @@ private:
         case 9: return tr("Запись остановлена до первого кадра.");
         case 10: return tr("Игровая область изменилась до первого кадра.");
         case 11: return tr("Кодировщик прервал запись.");
+        case 13: return tr("Доступ к записи не подтверждён. Проверьте лицензию Apology.");
         case 12: return tr("Не удалось завершить MP4. Проверьте папку записей.");
         default: return tr("Не удалось запустить запись.");
         }
@@ -332,7 +345,7 @@ private:
             indicator->setAttribute(Qt::WA_ShowWithoutActivating);
             indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
             indicator->setStyleSheet("QLabel { color:#ffb4b4; background:#231b22; padding:5px 9px;"
-                                     " border:1px solid #8f3848; border-radius:5px; }");
+                                     " border:1px solid #8f3848; border-radius:0; }");
             SetWindowDisplayAffinity(reinterpret_cast<HWND>(indicator->winId()),WDA_EXCLUDEFROMCAPTURE);
         }
         if (indicator) {

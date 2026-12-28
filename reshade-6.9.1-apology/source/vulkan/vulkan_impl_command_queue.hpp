@@ -39,6 +39,10 @@ namespace reshade::vulkan
 		uint64_t get_timestamp_frequency() const final;
 
 		mutable std::recursive_mutex _mutex;
+#if APOLOGY_FRAME_GENERATION
+		uint32_t family_index() const { return _family_index; }
+		uint32_t timestamp_valid_bits() const { return _queue_family_props.timestampValidBits; }
+#endif
 
 	protected:
 		device_impl *const _device;
@@ -49,6 +53,9 @@ namespace reshade::vulkan
 		uint32_t _signal_index = 0;
 
 		VkQueueFamilyProperties _queue_family_props;
+#if APOLOGY_FRAME_GENERATION
+		uint32_t _family_index;
+#endif
 	};
 
 	template <>

@@ -9,7 +9,7 @@
 #include "../src/crosshair.h"
 
 static int test(int argc,char **argv) {
-    const auto branch=QStringLiteral("Software\\XantaresSettingsLabTest_%1").arg(GetCurrentProcessId());
+    const auto branch=QStringLiteral("Software\\ApologySettingsTest_%1").arg(GetCurrentProcessId());
     const auto keyName=branch.toStdWString();
     HKEY key=nullptr;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,keyName.c_str(),0,nullptr,REG_OPTION_NON_VOLATILE,KEY_ALL_ACCESS,nullptr,&key,nullptr)!=ERROR_SUCCESS)

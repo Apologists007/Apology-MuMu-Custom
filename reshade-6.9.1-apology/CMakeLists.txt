@@ -31,6 +31,32 @@ add_subdirectory(deps)
 #
 
 add_library(ReShade SHARED)
+set(APOLOGY_LICENSING_LIB "" CACHE FILEPATH "Apology Windows licensing static library")
+if(NOT EXISTS "${APOLOGY_LICENSING_LIB}")
+  message(FATAL_ERROR "Build via build-apology.ps1 or provide APOLOGY_LICENSING_LIB")
+endif()
+target_sources(ReShade PRIVATE source/apology_rights.cpp)
+target_compile_definitions(ReShade PRIVATE APOLOGY_WINDOWS_LICENSING=1)
+target_include_directories(ReShade PRIVATE ../licensing/include)
+target_link_libraries(ReShade PRIVATE
+  "${APOLOGY_LICENSING_LIB}" bcrypt ncrypt crypt32 shell32 ole32 advapi32 winhttp
+)
+
+set(APOLOGY_FRAME_GENERATION_LIB "" CACHE FILEPATH "Optional Windows x64 Ghostframe static library")
+if(APOLOGY_FRAME_GENERATION_LIB)
+  if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "Apology Frame Generation requires Windows x64")
+  endif()
+  target_sources(ReShade PRIVATE
+    source/vulkan/apology_frame_generation.cpp
+    source/vulkan/apology_frame_generation.hpp
+    source/vulkan/apology_frame_generation_control.hpp
+  )
+  target_compile_definitions(ReShade PRIVATE APOLOGY_FRAME_GENERATION=1)
+  target_link_libraries(ReShade PRIVATE
+    "${APOLOGY_FRAME_GENERATION_LIB}" ntdll userenv ws2_32 dbghelp synchronization
+  )
+endif()
 
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
   set(RESHADE_SUFFIX 64)

@@ -5,6 +5,8 @@
 #include <QComboBox>
 #include <QColorDialog>
 #include "crosshair_layer.h"
+#include "profile_path.h"
+#include "gothic_style.h"
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QInputDialog>
@@ -24,30 +26,6 @@
 #include <memory>
 #include <functional>
 #include <windows.h>
-
-inline QString profileFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + "/XantaresSettingsLab/profiles.ini";
-}
-
-inline void styleSettingsRow(QWidget *row) {
-    row->setStyleSheet(QStringLiteral(R"(
-        QLabel {color:#e2e2e7; background:transparent; font-size:13px;}
-        QPushButton, QToolButton, QLineEdit, QComboBox, QSpinBox {
-            color:#f4f4f6; background:#25252b; border:1px solid #505057;
-            border-radius:6px; font-size:13px; padding:0 8px; min-height:30px;
-        }
-        QPushButton:hover, QToolButton:hover, QToolButton:focus, QComboBox:hover, QLineEdit:focus, QSpinBox:focus {
-            border-color:#86cbbb;
-        }
-        QPushButton:disabled, QComboBox:disabled {color:#88888e; border-color:#39393f;}
-        QPushButton[accent="true"] {color:#cef6ea; background:#263c37; border-color:#609789;}
-        QComboBox QAbstractItemView {
-            background:#25252b; color:#f4f4f6; selection-background-color:#31524b;
-        }
-        QLabel[feedback="true"] {color:#b3e6d9;}
-    )"));
-}
 
 class ClipboardSnapshot {
 public:
@@ -89,7 +67,6 @@ public:
         : QWidget(content), exportButton(nativeExport), importButton(nativeImport),
           applyButton(nativeApply), settings(profileFile(), QSettings::IniFormat), layer(layer), rendererCheck(std::move(rendererCheck)) {
         setObjectName("XanCrosshairProfiles");
-        styleSettingsRow(this);
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(6);
@@ -100,7 +77,9 @@ public:
         galleryLayout->setContentsMargins(0, 0, 0, 0);
         galleryLayout->setSpacing(8);
         auto *header = new QHBoxLayout;
-        header->addWidget(new QLabel(QStringLiteral("ГАЛЕРЕЯ ПРИЦЕЛОВ"), galleryPane));
+        auto *title = new QLabel(QStringLiteral("Галерея прицелов"), galleryPane);
+        title->setProperty("apologyHeading", true);
+        header->addWidget(title);
         header->addStretch();
         auto *add = new QPushButton(QStringLiteral("Добавить прицел"), galleryPane);
         add->setObjectName("AddCrosshairProfile");
@@ -386,7 +365,7 @@ private:
 
     static void paintSwatch(QToolButton *button,const QColor &color) {
         button->setStyleSheet(QStringLiteral(
-            "QToolButton#ReticleSwatch {background:%1;min-height:0;padding:0;border-radius:5px;}").arg(color.name()));
+            "QToolButton#ReticleSwatch {background:%1;min-height:0;padding:0;border-radius:0;}").arg(color.name()));
     }
 
     void changeStyle(const reticle::Style &style) {
@@ -412,11 +391,13 @@ private:
         tile.fill(Qt::transparent);
         QPainter painter(&tile);
         QLinearGradient background(0,0,132,76);
-        background.setColorAt(0,QColor("#373740"));
-        background.setColorAt(1,QColor("#56565d"));
+        background.setColorAt(0,QColor("#26252e"));
+        background.setColorAt(1,QColor("#4c4b55"));
+        painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(Qt::NoPen);
         painter.setBrush(background);
-        painter.drawRoundedRect(tile.rect(),6,6);
+        painter.drawPath(gothic::bevel(QRectF(tile.rect()), 6));
+        painter.setRenderHint(QPainter::Antialiasing, false);
         painter.translate(66,38);
         const double extent=qAbs(config.value("Gap").toDouble())+config.value("Length").toDouble()
             +config.value("Thickness").toDouble()/2+config.value("OutlineThickness").toDouble();
@@ -450,8 +431,6 @@ private:
         dialog.setCancelButtonText(QStringLiteral("Отмена"));
         dialog.setInputMode(QInputDialog::TextInput);
         if (auto *field = dialog.findChild<QLineEdit *>()) field->setMaxLength(32);
-        styleSettingsRow(&dialog);
-        dialog.setStyleSheet(dialog.styleSheet() + QStringLiteral("QDialog {background:#202026;}"));
         if (dialog.exec() != QDialog::Accepted) return;
         const QString label = dialog.textValue().trimmed().left(32);
         if (label.isEmpty()) {

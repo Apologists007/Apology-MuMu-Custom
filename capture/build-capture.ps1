@@ -4,6 +4,7 @@ param([switch]$WorkerOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$WorkerOnly) { & "$root\build.ps1" }
+& "$root\licensing\build.ps1" -LibraryOnly
 . "$root\scripts\BuildEnvironment.ps1"
 Set-ApologyBuildEnvironment
 $out = "$root\build\capture"
@@ -16,11 +17,13 @@ try {
         & ".\shader-build.exe" "$PSScriptRoot\wcap\wcap_shaders.hlsl" $shader "shaders\$shader.h" ('{0}ShaderBytes' -f $shader)
         if ($LASTEXITCODE) { throw "Shader compilation failed: $shader" }
     }
-    & cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /MT /O2 /W3 /DNDEBUG "/I$out" "$PSScriptRoot\worker.c" /Fe:ApologyCapture.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE /MANIFEST:EMBED "/MANIFESTINPUT:$PSScriptRoot\wcap\wcap.manifest"
+    & cl.exe /nologo /utf-8 /std:c++17 /EHsc /MT /O2 "/I$root/licensing/include" /c "$PSScriptRoot\license.cpp"
+    if ($LASTEXITCODE) { throw 'Capture license check compilation failed' }
+    & cl.exe /nologo /utf-8 /std:c11 /experimental:c11atomics /MT /O2 /W3 /DNDEBUG "/I$out" "$PSScriptRoot\worker.c" license.obj "$root/build/licensing/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib /Fe:ApologyCapture.exe /link /INCREMENTAL:NO /SUBSYSTEM:CONSOLE /MANIFEST:EMBED "/MANIFESTINPUT:$PSScriptRoot\wcap\wcap.manifest"
     if ($LASTEXITCODE) { throw 'Capture worker compilation failed' }
 
     if (!$WorkerOnly) {
-        Copy-Item -LiteralPath "$root\build\xanresolutions.dll" -Destination $out
+        Copy-Item -LiteralPath "$root\build\ApologyPlugin.dll" -Destination $out
     }
 } finally {
     Pop-Location
