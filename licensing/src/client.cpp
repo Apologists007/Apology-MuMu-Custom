@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <apology/obfuscation.hpp>
 
 #include <sodium.h>
 #include <algorithm>
@@ -137,7 +138,7 @@ void remember(Json& state, const Decision& d, const std::string& jws)
     state["decision"] = jws;
 }
 
-Result decision_result(const Decision& d, Time build)
+APOLOGY_OBFUSCATE Result decision_result(const Decision& d, Time build)
 {
     Result result(d.reason.empty() ? Status::allowed : Status::denied, d.reason);
     result.activation_id = d.activation;

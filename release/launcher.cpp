@@ -12,6 +12,7 @@
 
 #include <json.hpp>
 #include <sodium.h>
+#include <apology/obfuscation.hpp>
 
 namespace {
 namespace fs = std::filesystem;
@@ -97,7 +98,7 @@ std::vector<unsigned char> read_small(HANDLE file, const fs::path &path)
     return bytes;
 }
 
-void verify_file(HANDLE file, const fs::path &path, const Json &entry)
+APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json &entry)
 {
     const auto size = file_size(file, path);
     if (!entry.at("bytes").is_number_unsigned() || entry.at("bytes").get<unsigned long long>() != size)
@@ -148,7 +149,7 @@ void verify_vulkan_layer(const fs::path &layer_path, VerifiedFiles &held)
         file_error(layer_path, L"Регистрация слоя Vulkan указывает на другой компонент ReShade.");
 }
 
-void verify_release(const fs::path &client, const fs::path &reshade, VerifiedFiles &held)
+APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &reshade, VerifiedFiles &held)
 {
     // Keep the update gate and verified files open through CreateProcess.
     held.open(client / L"Apology.update.lock");

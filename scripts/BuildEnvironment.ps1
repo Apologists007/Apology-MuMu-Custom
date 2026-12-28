@@ -26,3 +26,9 @@ function Set-ApologyBuildEnvironment([switch]$Qt) {
         $env:Path = "$root\bin;$env:Path"
     }
 }
+
+function Get-ApologyObfuscationFlags {
+    @('/DAPOLOGY_EXPERIMENTAL_OBFUSCATION', '/clang:-mllvm', '/clang:-enable-obfuscation',
+        '/clang:-mllvm', '/clang:-obf-seed=10102', '/clang:-mllvm', '/clang:-obf-verify',
+        '/clang:-mllvm', '/clang:-obf-verbose')
+}

@@ -35,11 +35,29 @@ function checkDirectoryTree(path) {
     plainItem(path, 'directory');
 }
 
-async function measure(root, path) {
+function checkSecrets(bytes, path, privateMaterial) {
+    const checks = [
+        /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*[A-Za-z0-9+/]{24,}/,
+        /(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])|(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})/,
+    ];
+    const views = [bytes.toString('latin1'), bytes.toString('utf16le'), bytes.subarray(1).toString('utf16le')];
+    if (privateMaterial.some(pattern => bytes.includes(pattern)) ||
+        views.some(view => checks.some(pattern => pattern.test(view)))) {
+        throw new Error(`Potential private key or credential in release file: ${path}`);
+    }
+}
+
+async function measure(root, path, privateMaterial) {
     const file = join(root, path);
     checkDirectoryTree(dirname(file));
     const { size } = plainItem(file, 'file');
     const hash = createHash('sha256');
+    if (privateMaterial) {
+        const content = readFileSync(file);
+        if (content.length !== size || size === 0) throw new Error(`Incomplete file: ${file}`);
+        checkSecrets(content, path, privateMaterial);
+        return { bytes: size, sha256: hash.update(content).digest('hex') };
+    }
     let bytes = 0;
     for await (const chunk of createReadStream(file)) {
         hash.update(chunk);
@@ -95,8 +113,14 @@ async function main([command, ...args]) {
         const roots = { client: resolve(clientRoot), reshade: resolve(reshadeRoot) };
         const privateKey = createPrivateKey(readFileSync(keyFile));
         if (!createPublicKey(privateKey).equals(publicKey)) throw new Error('Wrong release signing key');
+        const privateDer = privateKey.export({ format: 'der', type: 'pkcs8' });
+        const seed = privateDer.subarray(-32);
+        const privateMaterial = [seed, Buffer.from(seed.toString('hex')), Buffer.from(seed.toString('hex').toUpperCase()),
+            Buffer.from(seed.toString('base64').replace(/=+$/, '')), Buffer.from(seed.toString('base64url'))];
         const files = [];
-        for (const item of inventory) files.push({ ...item, ...await measure(roots[item.root], item.path) });
+        for (const item of inventory) {
+            files.push({ ...item, ...await measure(roots[item.root], item.path, privateMaterial) });
+        }
         const payload = Buffer.from(JSON.stringify({ schema, version, files }));
         const envelope = Buffer.concat([sign(null, payload, privateKey), payload]);
         writeFileSync(join(roots.client, manifestName), envelope, { flag: 'wx' });

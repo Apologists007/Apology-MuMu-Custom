@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$LibraryOnly, [switch]$DynamicCrt)
+param([switch]$LibraryOnly, [switch]$DynamicCrt, [string]$Obfuscator)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -28,23 +28,28 @@ $sodiumZip = Restore-Dependency 'https://download.libsodium.org/libsodium/releas
 # Use a separate extraction directory for each CRT, so independent builds can run concurrently.
 $extract = Join-Path $out 'deps'
 New-Item -ItemType Directory -Path $extract -Force | Out-Null
-& tar.exe -xf $sodiumZip -C $extract 'libsodium/include' 'libsodium/x64/Release/v143/static/libsodium.lib'
+& tar.exe -xf $sodiumZip -C $extract 'libsodium/include' 'libsodium/x64/Release/v143/static/libsodium.lib' 'libsodium/x64/Release/v143/static/libsodium.pdb'
 if ($LASTEXITCODE) { throw 'libsodium extraction failed' }
 $sodium = Join-Path $extract 'libsodium'
 $sodiumLib = Join-Path $sodium 'x64/Release/v143/static/libsodium.lib'
+Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $sodiumLib) 'libsodium.pdb') -Destination $out
 
 $include = Join-Path $PSScriptRoot 'include'
 $source = Join-Path $PSScriptRoot 'src'
 $crt = if ($DynamicCrt) { '/MD' } else { '/MT' }
-$flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', $crt,
+$flags = @('/nologo', '/utf-8', '/EHsc', '/std:c++17', '/permissive-', '/W4', '/O2', '/Gy', '/Z7', $crt,
            '/DSODIUM_STATIC', "/I$include", "/external:I$deps", "/external:W0", "/I$sodium/include")
-if (!$LibraryOnly) { $flags += '/DAPOLOGY_LICENSE_TEST_BUILD' }
+if ($LibraryOnly) { $flags += '/DNDEBUG' } else { $flags += '/DAPOLOGY_LICENSE_TEST_BUILD' }
 $objects = @('client.obj', 'protocol.obj', 'windows.obj')
 $library = if ($LibraryOnly) { 'apology-licensing.lib' } else { 'apology-licensing-test.lib' }
 Push-Location $out
 try {
-    & cl.exe @flags /c "$source/client.cpp" "$source/protocol.cpp" "$source/windows.cpp"
-    if ($LASTEXITCODE) { throw 'Licensing compilation failed' }
+    $compiler = if ($Obfuscator) { $Obfuscator } else { 'cl.exe' }
+    $obfuscation = if ($Obfuscator) { Get-ApologyObfuscationFlags }
+    & $compiler @flags @obfuscation /c "$source/client.cpp" "$source/protocol.cpp"
+    if ($LASTEXITCODE) { throw 'Licensing protocol and client compilation failed' }
+    & cl.exe @flags /c "$source/windows.cpp"
+    if ($LASTEXITCODE) { throw 'Licensing Windows integration compilation failed' }
     & lib.exe /nologo "/OUT:$library" @objects $sodiumLib
     if ($LASTEXITCODE) { throw 'Licensing library creation failed' }
     if (!$LibraryOnly) {

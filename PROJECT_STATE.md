@@ -1,5 +1,32 @@
 # Состояние Apology
 
+## Защищённая Release-сборка 101.2-local
+
+28 декабря 2026 года в `C:\ProgramData\Apology\Client` установлен
+подписанный MSVC Release. Проверены подпись Ed25519, состав выпуска и
+SHA-256 обновлённых файлов. Журнал транзакции и проверенные копии
+заменённых файлов находятся в снимке
+`release-78fc80fde95446ba8383097c21156a0d` в
+`%ProgramData%\Apology\ReleaseState`. Из пробного выпуска
+`101.2-xollvm-lab` выполнен штатный откат на MSVC.
+
+| Установленный файл | SHA-256 |
+| --- | --- |
+| `ApologyLauncher.exe` | `3F1E2D4177D46B55D235AB39FD422878551DC7B3F5F64E17B98F61127417792C` |
+| `Apology.release` | `F2CD9E672F107635F8921522DE2565840E28BD2D94FB73FECE1FDC594FDA6EAA` |
+| `ApologyPlugin.dll` | `428C0BFEF7380D70528981F1385C62808493E4C3588849948B41154B4FDB5165` |
+| `ApologyCapture.exe` | `601622A33C29DC55440D5FDD0458BAABD58A655136C7CF092AB4D9622415F0CF` |
+| `ReShade64.dll` | `10C04BDDDCD4D8D355B661E715218FC7977E87B01851E1EAE401BE1E19F6B728` |
+| `ApologySensors.dll` | `E40E7315195EBF4EF77B3D1A8132AF565151B4F3D61DA3EBB75A2E3C123A0DEC` |
+
+Полные PDB хранятся в `%ProgramData%\Apology\ReleaseState\symbols-101.2-local`.
+Восемь проверок лаунчера, включая подмену подписи, подмену компонента
+равного размера и блокировку во время обновления, прошли. В сеансе с
+административным токеном загрузился Android с прежним Standoff 2 и
+Apology Training. С ограниченным токеном medium integrity прошёл штатный
+запуск лаунчера и главного окна, ADB не подтвердил загрузку за 45 секунд.
+[Сравнение и ограничения](APOLOGY-PROTECTION-AUDIT.md#лабораторное-сравнение-1012)
+
 ## Защищённый запуск Windows 101.1-local
 
 28 декабря 2026 года в `C:\ProgramData\Apology\Client` установлен

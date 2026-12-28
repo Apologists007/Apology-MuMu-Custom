@@ -1,7 +1,8 @@
+#include <apology/obfuscation.hpp>
 #include <apology/rights.hpp>
 #include <apology/staging.hpp>
 
-extern "C" int apology_capture_authorized() noexcept
+extern "C" APOLOGY_OBFUSCATE int apology_capture_authorized() noexcept
 {
     using namespace apology::licensing;
     try {
