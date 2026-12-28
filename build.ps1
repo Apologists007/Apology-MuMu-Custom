@@ -27,7 +27,9 @@ try {
     }
     & "$qt\bin\rcc.exe" "$source\apology.qrc" -o qrc_apology.cpp
     if ($LASTEXITCODE) { throw 'Qt resource compilation failed' }
-    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /LD /W3 /DQT_NO_DEBUG /DNDEBUG /DUNICODE /D_UNICODE "/I$PSScriptRoot/licensing/include" /Fe:ApologyPlugin.dll "$source\plugin.cpp" qrc_apology.cpp Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib pdh.lib dxgi.lib shell32.lib ole32.lib "$out/licensing-md/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib advapi32.lib winhttp.lib /link /INCREMENTAL:NO /NODEFAULTLIB:LIBCMT
+    & rc.exe /nologo /fo ApologyPlugin.res "$source\apology_version.rc"
+    if ($LASTEXITCODE) { throw 'Apology plug-in version resource compilation failed' }
+    & cl.exe /nologo /utf-8 /EHsc /std:c++17 /Zc:__cplusplus /permissive- /MD /O2 /LD /W3 /DQT_NO_DEBUG /DNDEBUG /DUNICODE /D_UNICODE "/I$PSScriptRoot/licensing/include" /Fe:ApologyPlugin.dll "$source\plugin.cpp" qrc_apology.cpp ApologyPlugin.res Qt6Widgets.lib Qt6Gui.lib Qt6Core.lib user32.lib pdh.lib dxgi.lib shell32.lib ole32.lib "$out/licensing-md/apology-licensing.lib" bcrypt.lib ncrypt.lib crypt32.lib advapi32.lib winhttp.lib /link /INCREMENTAL:NO /NODEFAULTLIB:LIBCMT
     if ($LASTEXITCODE) { throw 'Plugin compilation failed' }
 
     if ($HardwareMonitor) {

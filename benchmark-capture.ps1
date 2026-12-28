@@ -4,6 +4,7 @@ param(
     [string]$PresentMon,
     [Parameter(Mandatory)][string]$Baseline,
     [string]$Candidate,
+    [string]$ClientRoot,
     [ValidateSet(30,60,120)] [int]$Fps = 60,
     [ValidateSet(0,720,1080)] [int]$Resolution = 720,
     [ValidateRange(1,100)] [int]$Bitrate = 16,
@@ -16,6 +17,11 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\scripts\ClientRoot.ps1"
+if (!$ClientRoot) {
+    $ClientRoot = Get-ApologyClientRoot
+}
+$clientExecutables = @(Get-ApologyClientPaths $ClientRoot | ForEach-Object { Join-Path $_ 'Bluestacks.exe' })
 $PresentMon = (Resolve-Path -LiteralPath $PresentMon).Path
 $Baseline = (Resolve-Path -LiteralPath $Baseline).Path
 if ($Candidate) { $Candidate = (Resolve-Path -LiteralPath $Candidate).Path }
@@ -58,7 +64,7 @@ namespace ApologyCaptureBenchmark {
 }
 "@
 }
-$client = @(Get-Process Bluestacks | Where-Object { $_.MainWindowHandle -and $_.Path -eq 'C:\ProgramData\XANTARES\Client\Bluestacks.exe' })
+$client = @(Get-Process Bluestacks | Where-Object { $_.MainWindowHandle -and $_.Path -in $clientExecutables })
 if ($client.Count -ne 1) { throw 'Expected one active Apology client.' }
 $root = $client[0].MainWindowHandle
 $canvas = [ApologyCaptureBenchmark.Windows]::Canvas($root)

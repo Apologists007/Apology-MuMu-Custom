@@ -11,8 +11,8 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 if($LASTEXITCODE){throw 'Smoke compilation failed'}
 $testExe="$testRoot\smoke.exe"
 if ($Extras) {
-    # Match the XANTARES renderer path check without touching the installed emulator.
-    $renderer = Join-Path $testRoot 'XANTARES/Client'
+    # Exercise Apology renderer detection in an isolated directory.
+    $renderer = Join-Path $testRoot 'Apology/Client'
     New-Item -ItemType Directory -Path $renderer | Out-Null
     Copy-Item -LiteralPath $testExe -Destination (Join-Path $renderer 'HD-Player.exe')
     $testExe=Join-Path $renderer 'HD-Player.exe'
