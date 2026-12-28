@@ -1,9 +1,10 @@
 # Архитектура Apology
 
-Apology работает поверх совместимого XANTARES x64. Bluestacks.exe загружает Qt-плагин `generic/ApologyPlugin.dll` при запуске с `-plugin apology`. HD-Player.exe отвечает за отрисовку Android. ReShade подключается к графическому API отдельно, Capture и датчики запускаются из плагина отдельными процессами.
+Apology работает поверх совместимого XANTARES x64. Штатные ярлыки открывают `ApologyLauncher.exe`. После проверки подписи, размеров и SHA-256 лаунчер запускает `Bluestacks.exe -plugin apology`, который загружает Qt-плагин `generic/ApologyPlugin.dll`. HD-Player.exe отвечает за отрисовку Android. ReShade подключается к графическому API отдельно, Capture и датчики запускаются из плагина отдельными процессами.
 
 | Задача | Начните здесь |
 | --- | --- |
+| Проверка подписанного выпуска и обновление | `release/launcher.cpp`, `release/files.json`, `release/`, [развёртывание](DEPLOYMENT.md#подписанный-выпуск) |
 | Загрузка плагина и интеграция с XANTARES | `src/plugin.cpp` (фабрика Qt), `src/plugin.json`, `src/panel.h` |
 | Быстрое меню F6, фокус, навигация и бинды | `src/quickmenu.h`, `src/panel.h` |
 | Запуск Android Training из F6 | `src/quickmenu.h`, сигнал `XantaresHome::launchRequested(QString)` для `com.apology.training` |
