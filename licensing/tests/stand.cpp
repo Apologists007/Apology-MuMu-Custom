@@ -201,6 +201,7 @@ public:
             return response;
         }
         if (offline) return {};
+        if (service_unavailable) return error(503, "SERVICE_UNAVAILABLE", 30);
         if (retry) {
             const auto result = error(429, "RATE_LIMITED", retry);
             retry = 0;
@@ -267,6 +268,7 @@ public:
         const auto message = independent_transcript(challenge_payload);
         auto proof = wire.at("proof").get<std::string>();
         test(verifies_p1363(device_key, message, proof), "P-256 proof verifies with independent transcript");
+        if (previous_exchange) return *previous_exchange;
 
         const auto seq = override_seq.value_or(sequence + 1);
         sequence = std::max(sequence, seq);
@@ -327,12 +329,13 @@ public:
     std::optional<Time> grant_end, override_seq, override_issued;
     std::string reason, device_key, provider, recorded_exchange;
     Response saved_exchange;
+    std::optional<Response> previous_exchange;
     Corruption corruption = Corruption::none;
     unsigned retry = 0, stale_status = 409;
     int stale = 0, calls = 0, challenges = 0, exchanges = 0, replayed = 0, issues = 0, key_fetches = 0;
     int allocations = 0;
     bool allocated = false, offline = false, lose_response = false, wrong_echo = false, sign_with_revoked = false;
-    bool timeout = false, replay_challenge = false;
+    bool timeout = false, service_unavailable = false, replay_challenge = false;
     bool gate = false, entered = false, released = false;
     std::mutex mutex;
     std::condition_variable changed;
@@ -441,6 +444,17 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     expect(snapshot, Status::allowed, "batch snapshot");
     test(snapshot.features == feature_bit(Feature::core) && snapshot.valid_until_tick > clock->sample().monotonic_ms,
          "snapshot contains only signed features and a future deadline");
+    Profile copied_profile;
+    std::filesystem::create_directories(copied_profile.path);
+    std::filesystem::create_directories(copied_profile.checkpoint());
+    std::filesystem::copy_file(profile.path / L"state.dpapi", copied_profile.path / L"state.dpapi");
+    std::filesystem::copy_file(profile.checkpoint() / L"checkpoint.dpapi",
+                               copied_profile.checkpoint() / L"checkpoint.dpapi");
+    const Client copied(issuer->config(copied_profile, clock, issuer));
+    test(copied.check(Feature::core).status != Status::allowed, "copied activation files do not grant a different profile");
+    Rights copied_session;
+    copied_session.publish(copied.refresh_for_launch().get());
+    test(!copied_session.allows(Feature::core), "a new profile cannot start from copied activation files");
     expect(restarted.refresh_if_due().get(), Status::not_due, "early automatic refresh");
     test(requests == issuer->calls, "offline check and early menu did not use transport");
     Rights new_session;
@@ -459,6 +473,17 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     test(timed_out.code == "NETWORK_TIMEOUT" && !new_session.allows(Feature::core),
          "a timeout cannot authorize launch");
     issuer->timeout = false;
+    issuer->service_unavailable = true;
+    const auto unavailable = restarted.refresh_for_launch().get();
+    expect(unavailable, Status::unavailable, "service unavailable on startup");
+    new_session.publish(unavailable);
+    active_session.publish(unavailable);
+    test(unavailable.code == "SERVICE_UNAVAILABLE" && unavailable.retry_after == 30 &&
+         !new_session.allows(Feature::core) && active_session.allows(Feature::core),
+         "HTTP 503 honors Retry-After and opens no session");
+    issuer->service_unavailable = false;
+    clock->advance(31);
+    issuer->time += 31;
     new_session.publish(restarted.refresh_for_launch().get());
     test(new_session.allows(Feature::core), "retry opens a new session despite refresh_after");
     const int exchanges_before_replay = issuer->exchanges;
@@ -466,6 +491,13 @@ void lifecycle(const std::optional<std::filesystem::path>& export_path)
     expect(restarted.refresh_for_launch().get(), Status::invalid_response, "previous challenge rejected");
     test(issuer->exchanges == exchanges_before_replay, "no proof for a previous launch challenge");
     issuer->replay_challenge = false;
+    issuer->previous_exchange = issuer->saved_exchange;
+    Rights replayed_session;
+    const auto prior = restarted.refresh_for_launch().get();
+    expect(prior, Status::invalid_response, "signed answer from the previous challenge rejected");
+    replayed_session.publish(prior);
+    test(!replayed_session.allows(Feature::core), "replaying a signed answer does not open a session");
+    issuer->previous_exchange.reset();
     issuer->offline = true;
     pass("DPAPI cache reopening, offline feature checks, early refresh schedule");
 

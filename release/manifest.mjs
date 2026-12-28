@@ -1,6 +1,6 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
-import { createReadStream, lstatSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve, dirname } from 'node:path';
+import { createReadStream, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve, dirname, posix } from 'node:path';
 
 const policy = JSON.parse(readFileSync(new URL('files.json', import.meta.url), 'utf8'));
 const pin = readFileSync(new URL('release-public.hex', import.meta.url), 'utf8').trim();
@@ -33,6 +33,46 @@ function checkDirectoryTree(path) {
     const parent = dirname(path);
     if (parent !== path) checkDirectoryTree(parent);
     plainItem(path, 'directory');
+}
+
+function checkPackageInventory(root, files) {
+    checkDirectoryTree(root);
+    const expected = new Map();
+    for (const file of files) {
+        expected.set(file, 'file');
+        for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir)) {
+            expected.set(dir, 'directory');
+        }
+    }
+
+    function inspect(directory) {
+        for (const name of readdirSync(join(root, directory))) {
+            const path = directory ? `${directory}/${name}` : name;
+            const kind = expected.get(path);
+            if (!kind) throw new Error(`Unexpected entry in release package: ${join(root, path)}`);
+            plainItem(join(root, path), kind);
+            expected.delete(path);
+            if (kind === 'directory') inspect(path);
+        }
+    }
+
+    inspect('');
+    if (expected.size) throw new Error(`Missing package entry: ${join(root, expected.keys().next().value)}`);
+}
+
+function packageRoots(packagePath, signed) {
+    const root = resolve(packagePath);
+    checkDirectoryTree(root);
+    const scopes = Object.keys(policy);
+    for (const name of readdirSync(root)) {
+        if (!scopes.includes(name)) throw new Error(`Unexpected entry in release package: ${join(root, name)}`);
+    }
+    return Object.fromEntries(scopes.map(scope => {
+        const path = join(root, scope);
+        const files = signed && scope === 'client' ? [...policy[scope], manifestName] : policy[scope];
+        checkPackageInventory(path, files);
+        return [scope, path];
+    }));
 }
 
 function checkSecrets(bytes, path, privateMaterial) {
@@ -107,10 +147,10 @@ async function main([command, ...args]) {
         ].join('\n'));
         return;
     }
-    if (command === 'sign' && args.length === 4) {
-        const [version, keyFile, clientRoot, reshadeRoot] = args;
+    if (command === 'sign' && args.length === 3) {
+        const [version, keyFile, packagePath] = args;
         checkVersion(version);
-        const roots = { client: resolve(clientRoot), reshade: resolve(reshadeRoot) };
+        const roots = packageRoots(packagePath, false);
         const privateKey = createPrivateKey(readFileSync(keyFile));
         if (!createPublicKey(privateKey).equals(publicKey)) throw new Error('Wrong release signing key');
         const privateDer = privateKey.export({ format: 'der', type: 'pkcs8' });
@@ -127,6 +167,13 @@ async function main([command, ...args]) {
         console.log(version);
         return;
     }
+    if (command === 'verify-package' && args.length === 1) {
+        const roots = packageRoots(args[0], true);
+        const manifest = readManifest(join(roots.client, manifestName));
+        await verifyRelease(manifest, roots);
+        console.log(manifest.version);
+        return;
+    }
     if (command === 'verify' && (args.length === 2 || args.length === 3)) {
         const roots = { client: resolve(args[0]), reshade: resolve(args[1]) };
         const manifest = readManifest(args[2] ? resolve(args[2]) : join(roots.client, manifestName));
@@ -134,7 +181,7 @@ async function main([command, ...args]) {
         console.log(manifest.version);
         return;
     }
-    throw new Error('Usage: header <output> | sign <version> <private-key> <client> <reshade> | verify <client> <reshade> [manifest]');
+    throw new Error('Usage: header <output> | sign <version> <private-key> <package> | verify-package <package> | verify <client> <reshade> [manifest]');
 }
 
 main(process.argv.slice(2)).catch(error => {

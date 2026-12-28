@@ -40,7 +40,7 @@ foreach ($scope in $policy.Keys) {
     }
 }
 
-& node.exe "$PSScriptRoot/manifest.mjs" sign $Version $key "$outputPath/client" "$outputPath/reshade"
+& node.exe "$PSScriptRoot/manifest.mjs" sign $Version $key $outputPath
 if ($LASTEXITCODE) { throw 'Release signing failed' }
-& node.exe "$PSScriptRoot/manifest.mjs" verify "$outputPath/client" "$outputPath/reshade"
+& node.exe "$PSScriptRoot/manifest.mjs" verify-package $outputPath
 if ($LASTEXITCODE) { throw 'Signed package verification failed' }

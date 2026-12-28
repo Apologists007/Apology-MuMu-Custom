@@ -52,6 +52,8 @@ public:
             readWorker();
             diagnostic=(diagnostic+process.readAllStandardError()).right(2048);
             if (status==QProcess::CrashExit) message=emergency.isEmpty() ? tr("Процесс записи завершился аварийно.") : emergency;
+            else if (code==13 && QFileInfo::exists(output))
+                message=tr("Разрешение на запись истекло. Сохранено: %1").arg(QFileInfo(output).fileName());
             else if (code==0 || (code==10 && QFileInfo::exists(output)))
                 message=(code==10 ? tr("Игровая область изменилась. Сохранено: %1") : tr("Сохранено: %1"))
                     .arg(QFileInfo(output).fileName());

@@ -39,6 +39,11 @@ function Confirm-Release([string]$Client, [string]$ReShade) {
     if ($LASTEXITCODE) { throw 'Signed release verification failed.' }
 }
 
+function Confirm-ReleasePackage([string]$Path) {
+    & node.exe "$PSScriptRoot/manifest.mjs" verify-package $Path
+    if ($LASTEXITCODE) { throw 'Signed package verification failed.' }
+}
+
 function Publish-ReleaseFile([string]$Source, [string]$Target, [string]$Hash) {
     $temporary = Join-Path $state ('publish-' + [guid]::NewGuid().ToString('N'))
     try {
@@ -105,7 +110,7 @@ try {
         Confirm-Release $roots.client $roots.reshade
     }
     $packagePath = [IO.Path]::GetFullPath($Package)
-    Confirm-Release (Join-Path $packagePath 'client') (Join-Path $packagePath 'reshade')
+    Confirm-ReleasePackage $packagePath
     $snapshot = Join-Path $state ('release-' + [guid]::NewGuid().ToString('N'))
     $staged = Join-Path $snapshot 'staged'
     foreach ($name in $inventory + $manifestName) {
@@ -115,7 +120,7 @@ try {
         [IO.File]::Copy($source, $destination)
     }
     # Untrusted package contents are copied into the administrator-only state and verified again.
-    Confirm-Release (Join-Path $staged 'client') (Join-Path $staged 'reshade')
+    Confirm-ReleasePackage $staged
     foreach ($name in $inventory) {
         if ($name -cnotin $managed -and (Get-ReleaseHash (Get-Target $name)) -ne (Get-ReleaseHash (Join-Path $staged $name))) {
             throw "Installed prerequisite differs from the signed baseline: $name"
