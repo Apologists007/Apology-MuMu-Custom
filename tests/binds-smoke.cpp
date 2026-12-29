@@ -7,12 +7,12 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <cstdio>
+#include "../src/profile_path.h"
 
 int main(int argc,char **argv) {
     QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc,argv);
-    QSettings settings(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + "/XantaresSettingsLab/profiles.ini",QSettings::IniFormat);
+    QSettings settings(profileFile(),QSettings::IniFormat);
     const auto old=settings.value("quickMenu/bind");
     struct Restore {
         QSettings &settings;

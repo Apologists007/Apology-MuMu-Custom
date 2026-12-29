@@ -1,0 +1,196 @@
+{
+  "warning": "PUBLIC TEST KEYS ONLY. NEVER TRUST IN PRODUCTION. Evaluate vectors at fixed_time.",
+  "fixed_time": 1810000000,
+  "root_kid": "root-test-01",
+  "root_public_key": "PcQDzEC_wyLJARN3i1ImrS1sLPcEXs_W3_2dZNNLnN8",
+  "lease_kid": "lic-test-01",
+  "lease_public_key": "TG2i5OTt6on7fP6cShuNg3tTnH5qu4hVtjYA0Tq34FI",
+  "keyset_payload": {
+    "v": 1,
+    "aud": "apology.license.test",
+    "generation": 1,
+    "iat": 1809999940,
+    "exp": 1817689600,
+    "keys": [
+      {
+        "kid": "lic-test-01",
+        "public_key": "TG2i5OTt6on7fP6cShuNg3tTnH5qu4hVtjYA0Tq34FI",
+        "not_before": 1809999940,
+        "not_after": 1817689600
+      }
+    ],
+    "revoked_kids": []
+  },
+  "keyset_response": {
+    "keyset": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYXBvbG9neS1rZXlzZXQtdjEiLCJraWQiOiJyb290LXRlc3QtMDEifQ.eyJ2IjoxLCJhdWQiOiJhcG9sb2d5LmxpY2Vuc2UudGVzdCIsImdlbmVyYXRpb24iOjEsImlhdCI6MTgwOTk5OTk0MCwiZXhwIjoxODE3Njg5NjAwLCJrZXlzIjpbeyJraWQiOiJsaWMtdGVzdC0wMSIsInB1YmxpY19rZXkiOiJURzJpNU9UdDZvbjdmUDZjU2h1TmczdFRuSDVxdTRoVnRqWUEwVHEzNEZJIiwibm90X2JlZm9yZSI6MTgwOTk5OTk0MCwibm90X2FmdGVyIjoxODE3Njg5NjAwfV0sInJldm9rZWRfa2lkcyI6W119.YtT7tt47MJJpVdXk3LsxLPMpTPLgig_qwCHUPwlPeQs3rjRwTo4_c8T_fj9l4wB-4rOAyyuH7RB31F0Tvg6jBA"
+  },
+  "devices": {
+    "windows": {
+      "device_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+      "device_thumbprint": "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4",
+      "challenge": {
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c51",
+        "nonce": "2hgFnGELT9bLjbmXMsZ3nHPY3MWBCmnscBAAt9J1zDY",
+        "aud": "apology.license.test",
+        "op": "activate",
+        "product": "apology.windows",
+        "build": 100,
+        "device_thumbprint": "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4",
+        "activation_id": null,
+        "expires_at": 1810000120
+      },
+      "proof_transcript": "APOLOGY-DEVICE-PROOF-V1\napology.license.test\nactivate\napology.windows\n100\nc1ad5e82-dc29-40fc-9378-1ef26eb11c51\n2hgFnGELT9bLjbmXMsZ3nHPY3MWBCmnscBAAt9J1zDY\naYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4\n-\n1810000120",
+      "proof_transcript_hex": "41504f4c4f47592d4445564943452d50524f4f462d56310a61706f6c6f67792e6c6963656e73652e746573740a61637469766174650a61706f6c6f67792e77696e646f77730a3130300a63316164356538322d646332392d343066632d393337382d3165663236656231316335310a326867466e47454c5439624c6a626d584d735a336e485059334d5742436d6e736342414174394a317a44590a61597671593978456f30526d505f46436d756f51684333796532755a48764a595a724c4777437a637862340a2d0a31383130303030313230",
+      "proof_der": "MEYCIQDVG2hZtGb7Z5QoNItlUQC6pejFIypaJdyH-3gE4u2BiAIhAOm1JRw95XJOYRCon_HC4WKyIfIHI_mC78LOJmGK5Cpd",
+      "proof_p1363": "1RtoWbRm-2eUKDSLZVEAuqXoxSMqWiXch_t4BOLtgYjptSUcPeVyTmEQqJ_xwuFisiHyByP5gu_CziZhiuQqXQ",
+      "activate_request": {
+        "op": "activate",
+        "product": "apology.windows",
+        "build": 100,
+        "device_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+        "provider": "windows_tpm",
+        "license_key": "AP1-ERERERERERERERERERERERERERERERER"
+      },
+      "exchange_request": {
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c51",
+        "proof": "1RtoWbRm-2eUKDSLZVEAuqXoxSMqWiXch_t4BOLtgYjptSUcPeVyTmEQqJ_xwuFisiHyByP5gu_CziZhiuQqXQ"
+      },
+      "allow_payload": {
+        "v": 1,
+        "aud": "apology.license.test",
+        "decision": "allow",
+        "reason": null,
+        "product": "apology.windows",
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c51",
+        "license_id": "4b3b2f8c-b7d0-4022-9e9d-1051c18d2d90",
+        "activation_id": "86d0c2ef-8ec7-47ac-ac49-2038f69ac711",
+        "device_thumbprint": "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4",
+        "provider": "windows_tpm",
+        "seq": 1,
+        "epoch": 1,
+        "issued_at": 1810000000,
+        "refresh_after": 1810172800,
+        "offline_until": 1810604800,
+        "license_expires_at": null,
+        "min_build": 100,
+        "features": [
+          "win.capture",
+          "win.core"
+        ],
+        "keyset_generation": 1
+      },
+      "allow_response": {
+        "decision": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYXBvbG9neS1saWNlbnNlLXYxIiwia2lkIjoibGljLXRlc3QtMDEifQ.eyJ2IjoxLCJhdWQiOiJhcG9sb2d5LmxpY2Vuc2UudGVzdCIsImRlY2lzaW9uIjoiYWxsb3ciLCJyZWFzb24iOm51bGwsInByb2R1Y3QiOiJhcG9sb2d5LndpbmRvd3MiLCJjaGFsbGVuZ2VfaWQiOiJjMWFkNWU4Mi1kYzI5LTQwZmMtOTM3OC0xZWYyNmViMTFjNTEiLCJsaWNlbnNlX2lkIjoiNGIzYjJmOGMtYjdkMC00MDIyLTllOWQtMTA1MWMxOGQyZDkwIiwiYWN0aXZhdGlvbl9pZCI6Ijg2ZDBjMmVmLThlYzctNDdhYy1hYzQ5LTIwMzhmNjlhYzcxMSIsImRldmljZV90aHVtYnByaW50IjoiYVl2cVk5eEVvMFJtUF9GQ211b1FoQzN5ZTJ1Wkh2SllackxHd0N6Y3hiNCIsInByb3ZpZGVyIjoid2luZG93c190cG0iLCJzZXEiOjEsImVwb2NoIjoxLCJpc3N1ZWRfYXQiOjE4MTAwMDAwMDAsInJlZnJlc2hfYWZ0ZXIiOjE4MTAxNzI4MDAsIm9mZmxpbmVfdW50aWwiOjE4MTA2MDQ4MDAsImxpY2Vuc2VfZXhwaXJlc19hdCI6bnVsbCwibWluX2J1aWxkIjoxMDAsImZlYXR1cmVzIjpbIndpbi5jYXB0dXJlIiwid2luLmNvcmUiXSwia2V5c2V0X2dlbmVyYXRpb24iOjF9.A8-roVagvdkUt7CqXmPjmscFHcz6rYlpKSxuDU1NBPPjvxfo_WmRvrnj4EFVihQWVaq4OkN8wZxG7gBSRc0ZCw",
+        "keyset_generation": 1
+      },
+      "deny_payload": {
+        "v": 1,
+        "aud": "apology.license.test",
+        "decision": "deny",
+        "reason": "LICENSE_REVOKED",
+        "product": "apology.windows",
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c51",
+        "license_id": "4b3b2f8c-b7d0-4022-9e9d-1051c18d2d90",
+        "activation_id": "86d0c2ef-8ec7-47ac-ac49-2038f69ac711",
+        "device_thumbprint": "aYvqY9xEo0RmP_FCmuoQhC3ye2uZHvJYZrLGwCzcxb4",
+        "provider": "windows_tpm",
+        "seq": 2,
+        "epoch": 2,
+        "issued_at": 1810000030,
+        "refresh_after": 1810000030,
+        "offline_until": 1810000030,
+        "license_expires_at": null,
+        "min_build": 100,
+        "features": [],
+        "keyset_generation": 1
+      },
+      "deny_response": {
+        "decision": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYXBvbG9neS1saWNlbnNlLXYxIiwia2lkIjoibGljLXRlc3QtMDEifQ.eyJ2IjoxLCJhdWQiOiJhcG9sb2d5LmxpY2Vuc2UudGVzdCIsImRlY2lzaW9uIjoiZGVueSIsInJlYXNvbiI6IkxJQ0VOU0VfUkVWT0tFRCIsInByb2R1Y3QiOiJhcG9sb2d5LndpbmRvd3MiLCJjaGFsbGVuZ2VfaWQiOiJjMWFkNWU4Mi1kYzI5LTQwZmMtOTM3OC0xZWYyNmViMTFjNTEiLCJsaWNlbnNlX2lkIjoiNGIzYjJmOGMtYjdkMC00MDIyLTllOWQtMTA1MWMxOGQyZDkwIiwiYWN0aXZhdGlvbl9pZCI6Ijg2ZDBjMmVmLThlYzctNDdhYy1hYzQ5LTIwMzhmNjlhYzcxMSIsImRldmljZV90aHVtYnByaW50IjoiYVl2cVk5eEVvMFJtUF9GQ211b1FoQzN5ZTJ1Wkh2SllackxHd0N6Y3hiNCIsInByb3ZpZGVyIjoid2luZG93c190cG0iLCJzZXEiOjIsImVwb2NoIjoyLCJpc3N1ZWRfYXQiOjE4MTAwMDAwMzAsInJlZnJlc2hfYWZ0ZXIiOjE4MTAwMDAwMzAsIm9mZmxpbmVfdW50aWwiOjE4MTAwMDAwMzAsImxpY2Vuc2VfZXhwaXJlc19hdCI6bnVsbCwibWluX2J1aWxkIjoxMDAsImZlYXR1cmVzIjpbXSwia2V5c2V0X2dlbmVyYXRpb24iOjF9.W02I5hc11wOnQxqpQ35HetOMLZ9wNwt5IGPTwN3QH7Lifd02yxANrpMmmLxc3QNE1Fcebc1XbxBgsTNHQ_FADQ",
+        "keyset_generation": 1
+      }
+    },
+    "android": {
+      "device_key": "BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
+      "device_thumbprint": "qfMA61lg6JEzr3NiARoeJvDi6i423EAqBK9sGSuJGow",
+      "challenge": {
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c52",
+        "nonce": "TS7GAyu8LYccf-UF332KenRIeNMmsGY1oicXWZ5ELok",
+        "aud": "apology.license.test",
+        "op": "activate",
+        "product": "apology.training.android",
+        "build": 100,
+        "device_thumbprint": "qfMA61lg6JEzr3NiARoeJvDi6i423EAqBK9sGSuJGow",
+        "activation_id": null,
+        "expires_at": 1810000120
+      },
+      "proof_transcript": "APOLOGY-DEVICE-PROOF-V1\napology.license.test\nactivate\napology.training.android\n100\nc1ad5e82-dc29-40fc-9378-1ef26eb11c52\nTS7GAyu8LYccf-UF332KenRIeNMmsGY1oicXWZ5ELok\nqfMA61lg6JEzr3NiARoeJvDi6i423EAqBK9sGSuJGow\n-\n1810000120",
+      "proof_transcript_hex": "41504f4c4f47592d4445564943452d50524f4f462d56310a61706f6c6f67792e6c6963656e73652e746573740a61637469766174650a61706f6c6f67792e747261696e696e672e616e64726f69640a3130300a63316164356538322d646332392d343066632d393337382d3165663236656231316335320a54533747417975384c596363662d55463333324b656e5249654e4d6d734759316f696358575a35454c6f6b0a71664d4136316c67364a457a72334e6941526f654a7644693669343233454171424b39734753754a476f770a2d0a31383130303030313230",
+      "proof_der": "MEUCIQDAe4_FqcgAIq8OX-fRvtIQ7mQXgzOu3ISAlNY4WJA61AIgN1L-r34tTrmycHiFkatbMR0H7mLjCJ1gbbQjER06ljg",
+      "proof_p1363": "wHuPxanIACKvDl_n0b7SEO5kF4MzrtyEgJTWOFiQOtQ3Uv6vfi1OubJweIWRq1sxHQfuYuMInWBttCMRHTqWOA",
+      "activate_request": {
+        "op": "activate",
+        "product": "apology.training.android",
+        "build": 100,
+        "device_key": "BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
+        "provider": "android_software",
+        "license_key": "AP1-ERERERERERERERERERERERERERERERER"
+      },
+      "exchange_request": {
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c52",
+        "proof": "wHuPxanIACKvDl_n0b7SEO5kF4MzrtyEgJTWOFiQOtQ3Uv6vfi1OubJweIWRq1sxHQfuYuMInWBttCMRHTqWOA"
+      },
+      "allow_payload": {
+        "v": 1,
+        "aud": "apology.license.test",
+        "decision": "allow",
+        "reason": null,
+        "product": "apology.training.android",
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c52",
+        "license_id": "4b3b2f8c-b7d0-4022-9e9d-1051c18d2d90",
+        "activation_id": "86d0c2ef-8ec7-47ac-ac49-2038f69ac712",
+        "device_thumbprint": "qfMA61lg6JEzr3NiARoeJvDi6i423EAqBK9sGSuJGow",
+        "provider": "android_software",
+        "seq": 1,
+        "epoch": 1,
+        "issued_at": 1810000000,
+        "refresh_after": 1810043200,
+        "offline_until": 1810172800,
+        "license_expires_at": null,
+        "min_build": 100,
+        "features": [
+          "training.arena"
+        ],
+        "keyset_generation": 1
+      },
+      "allow_response": {
+        "decision": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYXBvbG9neS1saWNlbnNlLXYxIiwia2lkIjoibGljLXRlc3QtMDEifQ.eyJ2IjoxLCJhdWQiOiJhcG9sb2d5LmxpY2Vuc2UudGVzdCIsImRlY2lzaW9uIjoiYWxsb3ciLCJyZWFzb24iOm51bGwsInByb2R1Y3QiOiJhcG9sb2d5LnRyYWluaW5nLmFuZHJvaWQiLCJjaGFsbGVuZ2VfaWQiOiJjMWFkNWU4Mi1kYzI5LTQwZmMtOTM3OC0xZWYyNmViMTFjNTIiLCJsaWNlbnNlX2lkIjoiNGIzYjJmOGMtYjdkMC00MDIyLTllOWQtMTA1MWMxOGQyZDkwIiwiYWN0aXZhdGlvbl9pZCI6Ijg2ZDBjMmVmLThlYzctNDdhYy1hYzQ5LTIwMzhmNjlhYzcxMiIsImRldmljZV90aHVtYnByaW50IjoicWZNQTYxbGc2SkV6cjNOaUFSb2VKdkRpNmk0MjNFQXFCSzlzR1N1SkdvdyIsInByb3ZpZGVyIjoiYW5kcm9pZF9zb2Z0d2FyZSIsInNlcSI6MSwiZXBvY2giOjEsImlzc3VlZF9hdCI6MTgxMDAwMDAwMCwicmVmcmVzaF9hZnRlciI6MTgxMDA0MzIwMCwib2ZmbGluZV91bnRpbCI6MTgxMDE3MjgwMCwibGljZW5zZV9leHBpcmVzX2F0IjpudWxsLCJtaW5fYnVpbGQiOjEwMCwiZmVhdHVyZXMiOlsidHJhaW5pbmcuYXJlbmEiXSwia2V5c2V0X2dlbmVyYXRpb24iOjF9.mYrzSeaHFsXMEB2r80qQvJ4h7CkVd8xc1YLEt86nMAwUorWgqCPG-xtHeKn9VJqz-vpgP-tYZusFJB3AYdmdCA",
+        "keyset_generation": 1
+      },
+      "deny_payload": {
+        "v": 1,
+        "aud": "apology.license.test",
+        "decision": "deny",
+        "reason": "LICENSE_REVOKED",
+        "product": "apology.training.android",
+        "challenge_id": "c1ad5e82-dc29-40fc-9378-1ef26eb11c52",
+        "license_id": "4b3b2f8c-b7d0-4022-9e9d-1051c18d2d90",
+        "activation_id": "86d0c2ef-8ec7-47ac-ac49-2038f69ac712",
+        "device_thumbprint": "qfMA61lg6JEzr3NiARoeJvDi6i423EAqBK9sGSuJGow",
+        "provider": "android_software",
+        "seq": 2,
+        "epoch": 2,
+        "issued_at": 1810000030,
+        "refresh_after": 1810000030,
+        "offline_until": 1810000030,
+        "license_expires_at": null,
+        "min_build": 100,
+        "features": [],
+        "keyset_generation": 1
+      },
+      "deny_response": {
+        "decision": "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiYXBvbG9neS1saWNlbnNlLXYxIiwia2lkIjoibGljLXRlc3QtMDEifQ.eyJ2IjoxLCJhdWQiOiJhcG9sb2d5LmxpY2Vuc2UudGVzdCIsImRlY2lzaW9uIjoiZGVueSIsInJlYXNvbiI6IkxJQ0VOU0VfUkVWT0tFRCIsInByb2R1Y3QiOiJhcG9sb2d5LnRyYWluaW5nLmFuZHJvaWQiLCJjaGFsbGVuZ2VfaWQiOiJjMWFkNWU4Mi1kYzI5LTQwZmMtOTM3OC0xZWYyNmViMTFjNTIiLCJsaWNlbnNlX2lkIjoiNGIzYjJmOGMtYjdkMC00MDIyLTllOWQtMTA1MWMxOGQyZDkwIiwiYWN0aXZhdGlvbl9pZCI6Ijg2ZDBjMmVmLThlYzctNDdhYy1hYzQ5LTIwMzhmNjlhYzcxMiIsImRldmljZV90aHVtYnByaW50IjoicWZNQTYxbGc2SkV6cjNOaUFSb2VKdkRpNmk0MjNFQXFCSzlzR1N1SkdvdyIsInByb3ZpZGVyIjoiYW5kcm9pZF9zb2Z0d2FyZSIsInNlcSI6MiwiZXBvY2giOjIsImlzc3VlZF9hdCI6MTgxMDAwMDAzMCwicmVmcmVzaF9hZnRlciI6MTgxMDAwMDAzMCwib2ZmbGluZV91bnRpbCI6MTgxMDAwMDAzMCwibGljZW5zZV9leHBpcmVzX2F0IjpudWxsLCJtaW5fYnVpbGQiOjEwMCwiZmVhdHVyZXMiOltdLCJrZXlzZXRfZ2VuZXJhdGlvbiI6MX0.PFhVBZdkIDoYKLoBJMKr68Snhzlqy_QR-tsnLmi8V3FRmFh-lDjJOf18Qf9qfZETbNA0SEkSy5M9tYuGSA29Bw",
+        "keyset_generation": 1
+      }
+    }
+  }
+}

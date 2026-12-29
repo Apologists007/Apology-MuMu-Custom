@@ -1,0 +1,3 @@
+#ifndef APOLOGY_WINDOWS_BUILD
+#define APOLOGY_WINDOWS_BUILD 102
+#endif

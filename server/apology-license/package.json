@@ -1,0 +1,24 @@
+{
+  "name": "apology-license",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/build.mjs && tsc --noEmit",
+    "test": "node scripts/build.mjs && node --test --test-concurrency=1 tests/*.test.mjs",
+    "fixtures": "node scripts/fixtures.mjs",
+    "local": "node scripts/local.mjs",
+    "setup": "node scripts/setup.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "5.9.3",
+    "wrangler": "4.177.0"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  }
+}

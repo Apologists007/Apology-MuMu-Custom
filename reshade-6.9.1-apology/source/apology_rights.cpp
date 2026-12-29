@@ -1,0 +1,55 @@
+#include "apology_rights.hpp"
+#include <apology/rights.hpp>
+#include <apology/licensing.hpp>
+#include <Windows.h>
+#include <filesystem>
+#include <process.h>
+
+extern std::filesystem::path g_target_executable_path;
+
+namespace reshade::apology_rights {
+namespace {
+::apology::licensing::Rights rights;
+std::atomic<bool> started{false};
+
+unsigned __stdcall check_online_rights(void *module)
+{
+    using namespace ::apology::licensing;
+    try {
+        const Client client(windows_release_config());
+        rights.publish(client.refresh_for_launch().get());
+    } catch (...) {
+        rights.publish(Result(Status::storage_error));
+    }
+    FreeLibraryAndExitThread(static_cast<HMODULE>(module), 0);
+}
+}
+
+void start() noexcept
+{
+    // ReShade is a shared layer. Only the Apology client renderer needs a license worker.
+    if (!is_client_renderer(g_target_executable_path) || started.exchange(true))
+        return;
+
+    // Keep the module resident for this renderer process while the worker is alive.
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            reinterpret_cast<LPCWSTR>(&check_online_rights), &module)) {
+        started.store(false);
+        return;
+    }
+    const auto thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, check_online_rights, module, 0, nullptr));
+    if (thread) {
+        CloseHandle(thread);
+    } else {
+        FreeLibrary(module);
+        started.store(false);
+    }
+}
+
+bool allows(::apology::licensing::Feature feature) noexcept
+{
+    return rights.allows(feature);
+}
+
+} // namespace reshade::apology_rights

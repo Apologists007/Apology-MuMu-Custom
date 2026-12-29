@@ -1,0 +1,15 @@
+{
+  "client": [
+    "ApologyLauncher.exe",
+    "Bluestacks.exe",
+    "HD-Player.exe",
+    "generic/ApologyPlugin.dll",
+    "generic/ApologyCapture.exe",
+    "Qt6Core.dll",
+    "Qt6Gui.dll",
+    "Qt6Widgets.dll",
+    "platforms/qwindows.dll",
+    "ApologyVulkan/ReShade64.dll",
+    "ApologyVulkan/ReShade64.json"
+  ]
+}

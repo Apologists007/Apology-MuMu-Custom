@@ -1,0 +1,12 @@
+{
+  "name": "apology-download-staging",
+  "main": "../dist/download.js",
+  "compatibility_date": "2025-11-13",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "DOWNLOAD_ENABLED": "0" },
+  "services": [{ "binding": "AUTHORITY", "service": "apology-license-staging", "entrypoint": "DownloadAuthority" }],
+  "r2_buckets": [{ "binding": "RELEASES", "bucket_name": "YOUR-PRIVATE-STANDARD-BUCKET" }],
+  "ratelimits": [{ "name": "DOWNLOAD_LIMIT", "namespace_id": "4210", "simple": { "limit": 150, "period": 60 } }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}

@@ -12,26 +12,14 @@ class ResolutionPanel final : public QWidget {
 public:
     ResolutionPanel(QWidget *page, QLineEdit *w, QLineEdit *h, QWidget *dpi)
         : QWidget(page), widthField(w), heightField(h), anchor(dpi) {
-        setObjectName("XanResolutionPanel");
-        setStyleSheet(R"(
-            QLabel {color:#f3f3f5; background:transparent; font-size:14px;}
-            QPushButton, QLineEdit {
-                color:#f4f4f6; background:rgba(44,44,49,215);
-                border:1px solid #49494e; border-radius:6px;
-                font-size:14px; padding:0 8px;
-            }
-            QPushButton:hover {background:#38383f; border-color:#88888f;}
-            QPushButton:pressed {background:#242429;}
-            QPushButton:checked {color:#bcf6e7; background:#233d39; border-color:#67bca8;}
-            QPushButton:disabled {color:#8e8e96; border-color:#39393f; background:#232328;}
-            QLineEdit { background:rgba(13,13,17,180); selection-background-color:#366859; }
-            QLineEdit:focus, QPushButton:focus {border:1px solid #80d3be;}
-        )");
+        setObjectName("ApologyResolutionPanel");
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(9);
         layout->setSizeConstraint(QLayout::SetNoConstraint);
-        layout->addWidget(new QLabel(QStringLiteral("РАЗРЕШЕНИЕ"), this));
+        auto *title = new QLabel(QStringLiteral("Разрешение"), this);
+        title->setProperty("apologyHeading", true);
+        layout->addWidget(title);
 
         auto *sizes = new QHBoxLayout;
         sizes->setSpacing(sizeButtonSpacing);

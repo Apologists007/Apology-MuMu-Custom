@@ -3,12 +3,16 @@ param(
     [Parameter(Mandatory, ParameterSetName='Install')]
     [ValidateSet('Plugin','Capture','ReShade')][string[]]$Component,
     [Parameter(Mandatory, ParameterSetName='Restore')][string]$Restore,
-    [Parameter(ParameterSetName='Install')][string]$ClientRoot = (Join-Path $env:ProgramData 'XANTARES\Client'),
+    [Parameter(ParameterSetName='Install')][string]$ClientRoot,
     [Parameter(ParameterSetName='Install')][string]$ReShadeRoot = (Join-Path $env:ProgramData 'ReShade')
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot\ClientRoot.ps1"
+if ($PSCmdlet.ParameterSetName -eq 'Install' -and !$ClientRoot) {
+    $ClientRoot = Get-ApologyClientRoot
+}
 function Get-HashIfPresent([string]$Path) {
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
         (Get-FileHash -LiteralPath $Path).Hash
@@ -41,13 +45,22 @@ if ($PSCmdlet.ParameterSetName -eq 'Restore') {
     $Component = @($manifest.Files.Component)
 }
 $paths = @{
-    Plugin  = @("$root\build\xanresolutions.dll", (Join-Path $ClientRoot 'generic\xanresolutions.dll'))
+    Plugin  = @("$root\build\ApologyPlugin.dll", (Join-Path $ClientRoot 'generic\ApologyPlugin.dll'))
     Capture = @("$root\build\capture\ApologyCapture.exe", (Join-Path $ClientRoot 'generic\ApologyCapture.exe'))
     ReShade = @("$root\reshade-6.9.1-apology\.build\ReShade64.dll", (Join-Path $ReShadeRoot 'ReShade64.dll'))
+}
+if (Test-Path -LiteralPath (Join-Path $ClientRoot 'Apology.update.lock')) {
+    throw 'This installation uses signed releases. Use release/Deploy-Release.ps1 or restore the pre-launcher installation first.'
 }
 $files = foreach ($name in ($Component | Select-Object -Unique)) {
     if (!$paths.ContainsKey($name)) { throw "Unknown deployment component: $name" }
     $source, $target = $paths[$name]
+    if ($PSCmdlet.ParameterSetName -eq 'Restore' -and $name -eq 'Plugin') {
+        $legacy = [IO.Path]::GetFullPath((Join-Path $ClientRoot 'generic\xanresolutions.dll'))
+        if (($manifest.Files | Where-Object Component -eq 'Plugin' | Select-Object -First 1).Target -eq $legacy) {
+            $target = $legacy
+        }
+    }
     $target = [IO.Path]::GetFullPath($target)
     if (!(Test-Path -LiteralPath (Split-Path -Parent $target) -PathType Container)) {
         throw "Install parent directory is missing: $target"
@@ -72,9 +85,17 @@ $files = foreach ($name in ($Component | Select-Object -Unique)) {
 
 if (!$files) { Write-Output 'All selected files are already in place.'; return }
 if (!$PSCmdlet.ShouldProcess(($files.Target -join ', '), $PSCmdlet.ParameterSetName)) { return }
-$running = Get-Process Bluestacks,HD-Player -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -in @((Join-Path $ClientRoot 'Bluestacks.exe'), (Join-Path $ClientRoot 'HD-Player.exe')) }
-if ($running) { throw 'Close the selected XANTARES client and finish recording before replacing its files.' }
+# A migrated client can be opened through its junction or its canonical path.
+$clientRoots = @(Get-ApologyClientPaths $ClientRoot)
+$running = Get-Process Bluestacks,HD-Player,ApologyCapture -ErrorAction SilentlyContinue |
+    Where-Object {
+        if ($_.Path) {
+            $parent = Split-Path -Parent $_.Path
+            if ($_.ProcessName -eq 'ApologyCapture') { $parent = Split-Path -Parent $parent }
+            $parent -in $clientRoots
+        }
+    }
+if ($running) { throw 'Close the selected Apology client and finish recording before replacing its files.' }
 
 if ($PSCmdlet.ParameterSetName -eq 'Restore') {
     foreach ($file in $files) {
