@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { local } from "../scripts/local-env.mjs";
+import { jws } from "../scripts/keys.mjs";
 import { packFixture, verifyManifest } from "../scripts/release-package.mjs";
 
 const now = () => Math.floor(Date.now()/1000);
@@ -178,6 +179,7 @@ test("private R2 delivery through named Service Binding", async t => {
   const stored=await bucket.put(`releases/${version}/${pilot.sha256}.zip`,file,{storageClass:"Standard"});
   pilot=await json(patch("/releases/"+pilot.id+"/seal",{etag:stored.etag,expected_revision:pilot.revision}),200);
   pilot=await json(patch("/releases/"+pilot.id,{state:"published",expected_revision:pilot.revision}),200);
+  await status(patch("/releases/"+pilot.id+"/promote",{expected_revision:pilot.revision}),409,"CONFLICT");
   const allowed=await exchange(undefined,pilotDevice,pilotLicense);
   const ordinary=await exchange(undefined,other,await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201));
   await status(open(ordinary.challenge,other,version),503,"DOWNLOADS_DISABLED");
@@ -200,7 +202,56 @@ test("private R2 delivery through named Service Binding", async t => {
   await status(open(ordinary.challenge,other,version),404,"RELEASE_UNAVAILABLE");
   const unscoped=await json(open(ordinary.challenge,other),201);
   assert.equal(unscoped.version,release.version);
+  const restrictedDevice=ec();
+  const restrictedLicense=await json(adm("/licenses","POST",{customer_id:customer.id,grants:[
+   {...grant,features:["win.capture"]}
+  ]}),201);
+  const restricted=await exchange(undefined,restrictedDevice,restrictedLicense);
+  assert.equal(restricted.decision,"allow");
+  await status(open(restricted.challenge,restrictedDevice),403,"ONLINE_ACTIVATION_REQUIRED");
   await recentReads(release.id,ordinary.license_id,12);
   await status(get(unscoped.session_id,other,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
  });
+});
+
+test("a sealed production pilot can become a general release without changing its object", async t => {
+ const keys=generateKeyPairSync("ed25519");
+ const {admin,adminOrigin,bucket,mf}=await local({publicPort:0,releaseTrust:{
+  RELEASE_PUBLIC:keys.publicKey.export({format:"jwk"}).x,RELEASE_KID:kid,RELEASE_AUD:aud,RELEASE_TEST_ONLY:"0"
+ }});
+ t.after(()=>mf.dispose());
+ const call=async(path,method,data,expected)=>{
+  const response=await admin.fetch(adminOrigin+"/admin/v1"+path,{method,headers:{
+   Origin:adminOrigin,"X-Apology-CSRF":"1","Idempotency-Key":randomUUID(),"Content-Type":"application/json"
+  },...(data ? {body:JSON.stringify(data)} : {})});
+  const result=await response.json();
+  assert.equal(response.status,expected,result.error?.code);
+  return result;
+ };
+ const buyer=await call("/customers","POST",{reference:"promotion","email":null},201);
+ const {license}=await call("/licenses","POST",{customer_id:buyer.id,grants:[
+  {product,expires_at:null,features:["win.core"],max_devices:1}
+ ]},201);
+ const archive=Buffer.from("sealed release fixture");
+ for (const isTest of [true,false]) {
+  const version=isTest?"2.0.2-test":"2.0.2";
+  const claims={v:1,aud,product,version,test:isTest,sha256:sha(archive),bytes:archive.length,created_at:now()};
+  const manifest=jws(keys.privateKey,kid,"apology-release-v1",claims);
+  let release=await call("/releases","POST",{manifest,pilot_license_id:license.id},201);
+  const path="/releases/"+release.id;
+  await call(path+"/promote","PATCH",{expected_revision:release.revision},409);
+  const object=await bucket.put("releases/"+version+"/"+release.sha256+".zip",archive,{storageClass:"Standard"});
+  release=await call(path+"/seal","PATCH",{expected_revision:release.revision,etag:object.etag},200);
+  release=await call(path,"PATCH",{expected_revision:release.revision,state:"published"},200);
+  await call(path+"/promote","PATCH",{expected_revision:release.revision-1},409);
+  const promoted=await call(path+"/promote","PATCH",{expected_revision:release.revision},isTest?409:200);
+  if (!isTest) {
+   assert.deepEqual(promoted,{...release,pilot_license_id:null,revision:release.revision+1});
+   await call(path+"/promote","PATCH",{expected_revision:promoted.revision},409);
+   const audit=await call("/audit?scope_id="+release.id,"GET",undefined,200);
+   assert.ok(audit.items.some(entry=>entry.action==="release.promote"));
+  }
+ }
+ const control=await call("/releases/control","GET",undefined,200);
+ assert.equal(control.enabled,0);
 });

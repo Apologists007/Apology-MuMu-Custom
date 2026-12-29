@@ -103,7 +103,7 @@ export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,asset
  else if(r==="releases"&&i==="control"&&parts.length===2)methods=["GET","PATCH"];
  else if(r==="releases"&&parts.length===2)methods=["PATCH"];
  else if(r==="releases"&&op==="downloads"&&parts.length===3)methods=["GET"];
- else if(r==="releases"&&op==="seal"&&parts.length===3)methods=["PATCH"];
+ else if(r==="releases"&&(op==="seal"||op==="promote")&&parts.length===3)methods=["PATCH"];
  else if(r==="customers"&&parts.length===1||r==="licenses"&&parts.length===1)methods=["GET","POST"];
  else if(r==="customers"&&parts.length===2)methods=["GET","PATCH"];
  else if(r==="licenses"&&parts.length===2||r==="licenses"&&op==="activations"&&parts.length===3||r==="policies"&&parts.length===1||r==="audit"&&parts.length===1)methods=["GET"];

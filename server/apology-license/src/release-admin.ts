@@ -46,6 +46,17 @@ export async function prepareRelease(d: DB, env: Env, method: string, parts: str
  const old = await releaseRecord(d, i);
  const oldView = releaseView(old);
  if (int(o.expected_revision) !== old.revision) return conflict();
+ if (action === "promote") {
+  exact(o, ["expected_revision"]);
+  if (env.RELEASE_TEST_ONLY !== "0" || old.state !== "published" || old.etag === null || old.pilot_license_id === null)
+   return conflict("Release is not eligible for commercial distribution.");
+  const signed = await manifest(old.manifest, env);
+  if (signed.test || signed.version !== old.version || signed.bytes !== old.bytes || signed.sha256 !== old.sha256)
+   return conflict("Commercial manifest does not match the sealed release.");
+  const result = releaseView({...old, pilot_license_id: null, revision: old.revision+1});
+  return {...base, action: "release.promote", scope: old.id, result, before: oldView, after: result,
+   statements: [q(d, "UPDATE releases SET pilot_license_id=NULL,revision=? WHERE id=?", result.revision, old.id)]};
+ }
  let next = {...old, revision: old.revision+1};
  if (action === "seal") {
   exact(o, ["expected_revision", "etag"]);
