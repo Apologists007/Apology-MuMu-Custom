@@ -81,7 +81,7 @@ struct Window {
     std::optional<Session> session;
     fs::path target;
     std::wstring error;
-    bool busy = false, checking = false, forced_remove = false;
+    bool busy = false, checking = false, forced_remove = false, lock_folder = false;
     double progress = 0;
     int pulse = 0;
 
@@ -189,9 +189,9 @@ struct Window {
         ShowWindow(key, page == Page::license && action != Mode::remove ? SW_SHOW : SW_HIDE);
         ShowWindow(mode, maintenance ? SW_SHOW : SW_HIDE);
         ShowWindow(folder, choosing ? SW_SHOW : SW_HIDE);
-        ShowWindow(browse, choosing && !forced_remove ? SW_SHOW : SW_HIDE);
+        ShowWindow(browse, choosing && !lock_folder ? SW_SHOW : SW_HIDE);
         ShowWindow(keep, choosing && action == Mode::remove ? SW_SHOW : SW_HIDE);
-        EnableWindow(folder, !forced_remove);
+        EnableWindow(folder, !lock_folder);
         EnableWindow(mode, !busy);
         EnableWindow(key, !busy);
         ShowWindow(primary, !busy || status.can_pause ? SW_SHOW : SW_HIDE);
@@ -250,10 +250,11 @@ struct Window {
         }
         fill(dc, rectangle(327, 0, 1, height), line);
         text(dc, L"APOLOGY", 24, 224, 280, 50, brand, ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        text(dc, L"Установка Apology для Windows", 20, 279, 288, 24, label_font, muted, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        text(dc, action == Mode::remove ? L"Удаление Apology для Windows" : L"Установка Apology для Windows",
+            20, 279, 288, 24, label_font, muted, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         const auto stage = page == Page::license ? 0 : page == Page::folder ? 1 : 2;
         const wchar_t* labels[] = {L"Лицензия", L"Размещение", L"Установка"};
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 3 && action != Mode::remove; ++i) {
             const int y = 360 + i * 37;
             rounded(dc, rectangle(48, y + 7, 10, 10), i <= stage ? light_accent : line,
                 i <= stage ? light_accent : line, 5);
@@ -518,10 +519,13 @@ int run_setup(HINSTANCE instance, int show)
 {
     using namespace setup;
     int result = 1;
+#if !defined(APOLOGY_UNINSTALLER) || defined(APOLOGY_SETUP_TESTS)
     int count = 0;
     const std::unique_ptr<wchar_t*, decltype(&LocalFree)> arguments(
         CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
     const auto args = arguments.get();
+#endif
+#ifndef APOLOGY_UNINSTALLER
     if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
         try { result = install_factory_engine(args[2]); }
         catch (const std::exception&) { result = 1; }
@@ -533,6 +537,7 @@ int run_setup(HINSTANCE instance, int show)
         catch (const Error&) { result = 1; }
         return result;
     }
+#endif
 #ifdef APOLOGY_SETUP_TESTS
     if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-transfer") {
         try {
@@ -563,8 +568,15 @@ int run_setup(HINSTANCE instance, int show)
 #endif
     const Graphics graphics;
     Window view;
+#ifdef APOLOGY_UNINSTALLER
+    view.action = Mode::remove;
+    view.page = Page::folder;
+    view.forced_remove = true;
+    view.target = registered_client();
+    if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
+#else
     if (args && count == 3 && std::wstring_view(args[1]) == L"--remove") {
-        view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true; view.target = args[2];
+        view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true; view.lock_folder = true; view.target = args[2];
     } else {
         view.target = registered_client();
         if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
@@ -576,6 +588,7 @@ int run_setup(HINSTANCE instance, int show)
             }
         }
     }
+#endif
     const auto style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const auto icon = LoadIconW(instance, MAKEINTRESOURCEW(100));
     const WNDCLASSW type{CS_HREDRAW | CS_VREDRAW, procedure, 0, 0, instance, icon,
@@ -587,7 +600,8 @@ int run_setup(HINSTANCE instance, int show)
     RECT work_area{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
     const int w = size.right - size.left, h = size.bottom - size.top;
-    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, L"Установка Apology", style,
+    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName,
+        view.forced_remove ? L"Удаление Apology" : L"Установка Apology", style,
         (work_area.left + work_area.right - w) / 2, (work_area.top + work_area.bottom - h) / 2, w, h,
         nullptr, nullptr, instance, &view);
     require(window != nullptr, L"Windows не удалось открыть установщик.");
