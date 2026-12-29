@@ -16,8 +16,8 @@ try {
             $child.Kill()
             throw "Factory helper did not exit for the $case file."
         }
-        if ($child.ExitCode -ne 1) {
-            throw ("Factory helper returned 0x{0:X8} for the {1} file. Expected a clean rejection." -f $child.ExitCode, $case)
+        if ($child.ExitCode -ne 2101) {
+            throw ("Factory helper returned 0x{0:X8} for the {1} file. Expected package verification code 2101." -f $child.ExitCode, $case)
         }
         Write-Output "Factory helper handled the $case file without crashing."
     }

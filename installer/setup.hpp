@@ -92,6 +92,15 @@ fs::path engine_owner();
 void claim_engine(const fs::path& target);
 std::wstring engine_package_baseline();
 void record_engine_packages(const std::wstring& baseline);
+enum class EngineSetupStatus : DWORD {
+    verify = 2101,
+    inspect = 2102,
+    conflict = 2103,
+    launch = 2104,
+    wait = 2105,
+    inventory = 2106,
+    vendor_base = 0x21000000,
+};
 struct EnginePaths { fs::path program, data, volumes; };
 EnginePaths engine_paths();
 bool discover_bundled_engine(const EnginePaths& paths);

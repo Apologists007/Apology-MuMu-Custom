@@ -44,7 +44,7 @@ std::wstring value(HKEY hive, const std::wstring& path, const wchar_t* name = nu
     if (!key) return {};
     wchar_t buffer[1024]{};
     DWORD bytes = sizeof(buffer);
-    const auto code = RegGetValueW(key.get(), nullptr, name, RRF_RT_REG_SZ, nullptr, buffer, &bytes);
+    const auto code = RegGetValueW(key.get(), nullptr, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, nullptr, buffer, &bytes);
     require(code == ERROR_SUCCESS || code == ERROR_FILE_NOT_FOUND, registry_error);
     return code == ERROR_SUCCESS ? buffer : L"";
 }
@@ -468,17 +468,32 @@ bool discover_bundled_engine(const EnginePaths& paths)
     const auto data_root = value(HKEY_LOCAL_MACHINE, product_key, L"UserDefinedDir");
     const auto entry = value(HKEY_LOCAL_MACHINE, uninstall_key, L"InstallLocation");
     const auto storage = value(HKEY_LOCAL_MACHINE, product_key, L"DataDir");
-    if (!matches_path(install, paths.program) || !matches_path(entry, paths.program) ||
-        !matches_path(data_root, paths.data) || !matches_path(storage, paths.volumes)) return false;
+    if ((!install.empty() && !matches_path(install, paths.program)) ||
+        (!entry.empty() && !matches_path(entry, paths.program)) ||
+        (!data_root.empty() && !matches_path(data_root, paths.data)) ||
+        (!storage.empty() && !matches_path(storage, paths.volumes))) return false;
     const auto inventory = paths.program / L"SHA256SUMS.txt";
     const auto client = paths.data / L"Client" / L"Bluestacks.exe";
     directories(inventory.parent_path(), false);
     directories(client.parent_path(), false);
-    if (!plain(inventory, false) || !plain(client, false)) return false;
-    if (hash(open_read(inventory), true) != approved_inventory)
-        return false;
-    const auto digest = hash(open_read(client), true);
-    return digest == legacy_engine_hash("Bluestacks.exe") || digest == factory_engine_hash("Bluestacks.exe");
+    const bool has_inventory = plain(inventory, false), has_client = plain(client, false);
+    if (has_inventory && hash(open_read(inventory), true) != approved_inventory) return false;
+    if (has_client) {
+        const auto digest = hash(open_read(client), true);
+        if (digest != legacy_engine_hash("Bluestacks.exe") && digest != factory_engine_hash("Bluestacks.exe")) return false;
+    }
+    const auto driver = paths.program / L"XANTARESVM" / L"LoadedDrivers" / L"MuMuNxSup.sys";
+    directories(driver.parent_path(), false);
+    const bool has_driver = plain(driver, false);
+    const auto service = value(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\MuMuNxSup", L"ImagePath");
+    const bool owned_driver = matches_path(service, driver) && (!has_driver || hash(open_read(driver), true) ==
+        "9743517b7a634eb7de3deb97dba207ee141152bda997c57ba3fbe8838209d0eb");
+    const bool registered = !entry.empty() || (!install.empty() && !data_root.empty());
+    // Clean an incomplete installation when a remaining file identifies the exact bundled build
+    // and the machine registration corroborates its location.
+    return (has_inventory && has_client) || (registered && (has_inventory || has_client || owned_driver)) ||
+        (owned_driver && same_paths(paths, {program(), data(), data() / L"Engine"}));
+
 }
 
 void claim_engine(const fs::path& target)
@@ -488,7 +503,10 @@ void claim_engine(const fs::path& target)
         require(equal(previous.native(), target.native()), L"Системные компоненты уже закреплены за другой установкой Apology.");
         return;
     }
-    require(!path_exists(program()) && !path_exists(data()) && !open_key(HKEY_LOCAL_MACHINE, product_key) &&
+    const auto empty_or_missing = [](const fs::path& root) {
+        return !plain(root, true) || fs::is_empty(root);
+    };
+    require(empty_or_missing(program()) && empty_or_missing(data()) && !open_key(HKEY_LOCAL_MACHINE, product_key) &&
         !open_key(HKEY_LOCAL_MACHINE, uninstall_key) && !open_key(HKEY_LOCAL_MACHINE, com(L"CLSID", server_id)) &&
         !open_key(HKEY_LOCAL_MACHINE, com(L"CLSID", proxy_id)) && !open_key(HKEY_LOCAL_MACHINE, com(L"TypeLib", type_id)) &&
         !open_key(HKEY_LOCAL_MACHINE, std::wstring(L"SYSTEM\\CurrentControlSet\\Services\\") + driver_name),
@@ -523,16 +541,7 @@ int remove_engine(const fs::path& target, bool discover)
     if (target.empty()) return 1;
     const auto owner = engine_owner();
     if (!equal(owner.native(), target.native()) && (!owner.empty() || !discover)) return 1;
-    if (owner.empty()) {
-        const auto receipt = local_folder(target.native()) / L".apology-setup" / L"factory-retained";
-        directories(receipt.parent_path(), false);
-        if (!plain(receipt, false)) return 1;
-        const auto file = open_read(receipt);
-        std::string digest(64, '\0');
-        if (length(file) != digest.size()) return 1;
-        read(file, digest.data(), static_cast<DWORD>(digest.size()));
-        if (digest != approved_inventory) return 1;
-    }
+    if (owner.empty()) local_folder(target.native());
     const auto registered = registered_paths();
     const auto paths = engine_paths();
     const bool verified = discover_bundled_engine(registered);
@@ -643,8 +652,7 @@ void test_engine_cleanup(const fs::path& scratch)
     try { local_folder(relocated.program.root_path().native()); }
     catch (const Error&) { rejected = true; }
     require(rejected, L"Drive root accepted as an engine path");
-    require(remove_engine(scratch) == 1 && remove_engine(scratch, true) == 1,
-        L"Engine cleanup accepted a client without an installation receipt");
+    require(remove_engine(scratch) == 1, L"Engine cleanup without discovery accepted a client without an installation receipt");
 }
 #endif
 

@@ -24,6 +24,14 @@ constexpr char stock_inventory[] = "61a4eecca89202d8824cca1b9821a2ec6375a356fec2
 fs::path state(const fs::path& root) { return root / L".apology-setup"; }
 fs::path removal_request(const fs::path& root) { return state(root) / L"remove-request"; }
 fs::path factory_retained(const fs::path& root) { return state(root) / L"factory-retained"; }
+fs::path setup_cache() { return known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache"; }
+
+bool setup_archive_name(const std::wstring& name)
+{
+    return name.size() == 56 && name.compare(0, 8, L"release-") == 0 &&
+        name.compare(51, 5, L".part") == 0 &&
+        name.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-", 8) == 51;
+}
 
 bool same(const fs::path& one, const fs::path& two) {
     return CompareStringOrdinal(one.c_str(), -1, two.c_str(), -1, TRUE) == CSTR_EQUAL;
@@ -41,6 +49,16 @@ void remove_tree(const fs::path& path)
         else require(DeleteFileW(item.path().c_str()), L"Не удалось удалить файл. Закройте Apology.");
     }
     require(RemoveDirectoryW(path.c_str()), L"Не удалось удалить папку установки.");
+}
+
+void clear_setup_downloads(const fs::path& cache)
+{
+    for (const auto& item : fs::directory_iterator(cache)) {
+        const auto name = item.path().filename().native();
+        if (!setup_archive_name(name) || !plain(item.path(), false)) continue;
+        require(DeleteFileW(item.path().c_str()), L"Не удалось удалить загруженный архив Apology.");
+    }
+    remove_tree(cache / L"release-work");
 }
 
 struct Scratch {
@@ -508,6 +526,12 @@ std::string installed_version(const fs::path& target)
 
 fs::path registered_client() { return from_reg(L"InstallLocation"); }
 
+bool has_client_maintenance(const fs::path& target)
+{
+    return !installed_version(target).empty() || plain(removal_request(target), false) ||
+        managed_factory(target) || plain(factory_retained(target), false);
+}
+
 void preflight(const fs::path& target, Mode mode)
 {
     require(target.is_absolute() && target.root_name().native().size() == 2 && target.root_name().native().back() == L':' &&
@@ -521,8 +545,11 @@ void preflight(const fs::path& target, Mode mode)
     }
     directories(target, false);
     if (mode == Mode::remove) {
-        require(!installed_version(target).empty() || plain(removal_request(target), false),
-            L"В этой папке нет установки, которой управляет ApologySetup.");
+        const auto bundled_by = engine_owner();
+        const auto default_client = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
+        require(has_client_maintenance(target) || same(bundled_by, target) ||
+            same(registered_client(), target) || same(default_client, target),
+            L"В выбранной папке нет установки Apology. Для очистки остатков откройте мастер с путём по умолчанию.");
     } else {
         OSVERSIONINFOW os{};
         os.dwOSVersionInfoSize = sizeof(os);
@@ -574,26 +601,55 @@ bool remove_factory_desktop_shortcut()
 
 int install_factory_engine(const fs::path& executable, const fs::path& target)
 {
-    std::vector<Handle> held;
-    pin_directories(executable.parent_path(), held);
-    const auto verified = open_read(executable);
-    require(hash(verified, true) == engine_hash, L"Установщик движка отличается от утверждённого файла.");
-    const auto packages = engine_package_baseline();
-    claim_engine(target);
-    auto args = quoted(executable) + L" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=russian"
-        L" /RESTARTEXITCODE=3010 /NOICONS /NOCLOSEAPPLICATIONS";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    const auto system = known(FOLDERID_System);
-    require(CreateProcessW(executable.c_str(), args.data(), nullptr, nullptr, FALSE, 0, nullptr, system.c_str(), &si, &pi),
-        L"Не удалось запустить установщик движка.");
-    const Handle process(pi.hProcess), thread(pi.hThread);
-    require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с установщиком движка.");
-    DWORD code = 1;
-    require(GetExitCodeProcess(process, &code), L"Не удалось получить результат установки движка.");
-    record_engine_packages(packages);
-    return static_cast<int>(code);
+    auto stage = EngineSetupStatus::verify;
+    try {
+        std::vector<Handle> held;
+        pin_directories(executable.parent_path(), held);
+        const auto verified = open_read(executable);
+        require(hash(verified, true) == engine_hash, L"Установщик компонентов Android отличается от утверждённого файла.");
+        stage = EngineSetupStatus::inspect;
+        const auto packages = engine_package_baseline();
+        stage = EngineSetupStatus::conflict;
+        claim_engine(target);
+        stage = EngineSetupStatus::launch;
+        auto args = quoted(executable) + L" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=russian"
+            L" /RESTARTEXITCODE=3010 /NOICONS /NOCLOSEAPPLICATIONS";
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        const auto system = known(FOLDERID_System);
+        require(CreateProcessW(executable.c_str(), args.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+            nullptr, system.c_str(), &si, &pi), L"Не удалось запустить установщик компонентов Android.");
+        stage = EngineSetupStatus::wait;
+        const Handle process(pi.hProcess), thread(pi.hThread);
+        require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с установщиком компонентов Android.");
+        DWORD code = 0;
+        require(GetExitCodeProcess(process, &code), L"Не удалось получить результат установки компонентов Android.");
+        if (code != 0 && code != 3010)
+            return static_cast<int>(static_cast<DWORD>(EngineSetupStatus::vendor_base) | std::min(code, 0x00FFFFFFUL));
+        stage = EngineSetupStatus::inventory;
+        record_engine_packages(packages);
+        return static_cast<int>(code);
+    } catch (const Error& error) {
+        OutputDebugStringW(error.text.c_str());
+    } catch (const std::exception&) {}
+    return static_cast<int>(stage);
+}
+
+std::wstring engine_setup_error(DWORD code)
+{
+    switch (static_cast<EngineSetupStatus>(code)) {
+    case EngineSetupStatus::verify: return L"Не удалось открыть или проверить пакет компонентов Android. Код Apology 2101.";
+    case EngineSetupStatus::inspect: return L"Не удалось проверить установленные драйверы Android. Код Apology 2102.";
+    case EngineSetupStatus::conflict: return L"Системные компоненты уже зарегистрированы или Windows не дала записать их владельца. Код Apology 2103.";
+    case EngineSetupStatus::launch: return L"Windows не запустила установщик компонентов Android. Код Apology 2104.";
+    case EngineSetupStatus::wait: return L"Не удалось получить результат установки компонентов Android. Код Apology 2105.";
+    case EngineSetupStatus::inventory: return L"Компоненты Android установлены, но Windows не дала сохранить сведения о драйверах. Код Apology 2106.";
+    default: break;
+    }
+    if ((code & 0xFF000000UL) == static_cast<DWORD>(EngineSetupStatus::vendor_base))
+        return L"Сбой при установке компонентов Android. Код установщика " + std::to_wstring(code & 0x00FFFFFFUL) + L".";
+    return L"Не удалось начать системную установку Android. Код Apology " + std::to_wstring(code) + L".";
 }
 
 void provision_engine(const fs::path& target, const fs::path& stage, Control& control, HWND owner)
@@ -609,11 +665,11 @@ void provision_engine(const fs::path& target, const fs::path& stage, Control& co
     const auto inventory = program / L"SHA256SUMS.txt";
     const bool has_engine = plain(engine, false), has_inventory = plain(inventory, false);
     require(!has_inventory || hash(open_read(inventory), true, &control) == stock_inventory,
-        L"Обнаружена другая версия системного движка XANTARES.");
+        L"Обнаружена другая версия системных компонентов Android.");
     if (has_engine) {
         const auto digest = hash(open_read(engine), true, &control);
         require(digest == legacy_engine_hash("Bluestacks.exe") || digest == factory_engine_hash("Bluestacks.exe"),
-            L"Обнаружена другая версия системного клиента XANTARES.");
+            L"Обнаружена другая версия системных компонентов Android.");
     }
     if (!has_engine || !has_inventory || !engine_driver_registered()) {
         closed(target, true);
@@ -621,7 +677,7 @@ void provision_engine(const fs::path& target, const fs::path& stage, Control& co
         control.report({L"Устанавливаем системные компоненты", L"Windows может запросить права для драйвера.", 0, 0, 0, false, false});
         const auto code = run_elevated(L"--install-factory-engine " + quoted(stage / L"EngineSetup.exe") + L" " + quoted(target), owner);
         if (code == 3010) throw Error{L"Перезагрузите Windows и снова откройте ApologySetup, чтобы завершить установку."};
-        if (code) throw Error{L"Не удалось установить движок XANTARES. Код Windows " + std::to_wstring(code) + L"."};
+        if (code) throw Error{engine_setup_error(code)};
         require(engine_driver_registered(), L"Установщик движка не зарегистрировал драйвер Android.");
     }
     require(remove_stock_link(known(FOLDERID_Desktop) / L"XANTARES.lnk", engine),
@@ -658,25 +714,28 @@ void install(const fs::path& target, const fs::path& stage, const Release& relea
 void uninstall(const fs::path& target, bool keep, Control& control, HWND owner, bool allow_discovery)
 {
     control.report({L"Удаляем Apology", L"Возвращаем прежние файлы и удаляем ярлыки.", 0, 0, 0, false, false});
-    const auto request = removal_request(target);
+    const bool client = has_client_maintenance(target);
+    const auto journal_root = client ? state(target) : setup_cache() / L"system-removal";
+    const auto request = journal_root / L"remove-request";
     if (plain(request, false)) {
         const auto decision = small_file(request, 1);
         require(decision == "0" || decision == "1", L"Повреждён журнал удаления Apology.");
         keep = decision == "1";
-    } else save_journal(request, keep ? "1" : "0");
+    } else {
+        directories(journal_root, true);
+        save_journal(request, keep ? "1" : "0");
+    }
     if (!installed_version(target).empty() || plain(state(target) / L"pending" / L"ready", false))
         transaction(target, {}, {}, true);
     const auto bundled_by = engine_owner();
-    const auto engine_removal = state(target) / L"bundled-engine-removal";
+    const auto engine_removal = journal_root / L"bundled-engine-removal";
     const bool owned_engine = !bundled_by.empty() && same(bundled_by, target);
-    const bool legacy_client = allow_discovery && bundled_by.empty() &&
-        (managed_factory(target) || (plain(factory_retained(target), false) &&
-            small_file(factory_retained(target), 64) == stock_inventory));
-    const auto paths = owned_engine || legacy_client ? engine_paths() : EnginePaths{};
-    const bool discovered = legacy_client && discover_bundled_engine(paths);
+    const bool search = allow_discovery && bundled_by.empty();
+    const auto paths = owned_engine || search ? engine_paths() : EnginePaths{};
+    const bool discovered = search && discover_bundled_engine(paths);
     if ((owned_engine || discovered) && !plain(engine_removal, false))
         save_journal(engine_removal, utf8(paths.program.native() + L"\n" + paths.data.native() + L"\n" + paths.volumes.native()));
-    if (plain(engine_removal, false)) {
+    if (client && plain(engine_removal, false)) {
         for (const auto name : {L"Xantares.Native.json", L"installation.id", L"stock-android.flag"}) {
             const auto file = target / name;
             if (plain(file, false)) require(DeleteFileW(file.c_str()), L"Не удалось удалить настройки компонентов Android.");
@@ -775,7 +834,7 @@ void launch(const fs::path& target)
 
 void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner)
 {
-    const auto cache = known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache";
+    const auto cache = setup_cache();
     directories(cache, true);
     const auto wizard = exclusive_file(cache / L"operation.lock", L"Другой мастер Apology уже выполняет операцию.");
     preflight(target, mode);
@@ -784,7 +843,11 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         const auto gate = lock_client(target);
         recover(target);
     }
-    if (mode == Mode::remove) { uninstall(target, keep, control, owner, true); return; }
+    if (mode == Mode::remove) {
+        clear_setup_downloads(cache);
+        uninstall(target, keep, control, owner, true);
+        return;
+    }
     auto license = license_client();
     const auto installed = installed_version(target);
     if (mode == Mode::repair && !installed.empty() && (!session || session->release.version != installed))
@@ -794,7 +857,7 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
     const auto archive = cache / (L"release-" + wide(session->release.digest) + L".part");
     for (const auto& item : fs::directory_iterator(cache)) {
         const auto name = item.path().filename().wstring();
-        if (name.size() == 56 && name.compare(0, 8, L"release-") == 0 && item.path().extension() == L".part" &&
+        if (setup_archive_name(name) &&
             !same(item.path(), archive) && plain(item.path(), false))
             require(DeleteFileW(item.path().c_str()), L"Не удалось удалить частичную загрузку предыдущего выпуска.");
     }
@@ -895,6 +958,20 @@ void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path
 {
     Scratch test(sandbox);
     test_engine_cleanup(test.path);
+    const auto cache = test.path / L"cache";
+    directories(cache / L"release-work", true);
+    const auto archive = cache / (L"release-" + std::wstring(43, L'A') + L".part");
+    save(archive, "download fixture");
+    save(cache / L"release-work" / L"stage.bin", "unpacked fixture");
+    save(cache / L"unrelated.part", "foreign fixture");
+    clear_setup_downloads(cache);
+    clear_setup_downloads(cache);
+    require(!plain(archive, false) && !plain(cache / L"release-work", true) &&
+        plain(cache / L"unrelated.part", false), L"Apology cache cleanup changed the wrong files");
+    const auto vendor_failure = static_cast<DWORD>(EngineSetupStatus::vendor_base) | 1;
+    require(engine_setup_error(vendor_failure).find(L"Код установщика 1.") != std::wstring::npos &&
+        engine_setup_error(static_cast<DWORD>(EngineSetupStatus::verify)).find(L"2101.") != std::wstring::npos,
+        L"Apology did not distinguish package verification from vendor failure");
     Control control;
     control.report = [](Status) {};
     auto rejected = [&](const fs::path& archive, const wchar_t* label) {
