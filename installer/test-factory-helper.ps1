@@ -11,7 +11,7 @@ try {
         if ($case -eq 'unapproved') {
             Set-Content -LiteralPath $fixture -Value 'This fixture must never be executed.' -Encoding ascii
         }
-        $child = Start-Process -FilePath $setup -ArgumentList ('--install-factory-engine "' + $fixture + '"') -WindowStyle Hidden -PassThru
+        $child = Start-Process -FilePath $setup -ArgumentList ('--install-factory-engine "' + $fixture + '" "' + $directory + '"') -WindowStyle Hidden -PassThru
         if (!$child.WaitForExit(15000)) {
             $child.Kill()
             throw "Factory helper did not exit for the $case file."

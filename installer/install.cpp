@@ -537,6 +537,9 @@ void preflight(const fs::path& target, Mode mode)
         require(GlobalMemoryStatusEx(&memory) && memory.ullTotalPhys >= 3900ULL * 1024 * 1024 &&
             machine.dwNumberOfProcessors >= 2, L"Требуется двухъядерный процессор и не менее 4 ГБ оперативной памяти.");
         require(!plain(removal_request(target), false), L"Сначала завершите удаление Apology.");
+        const auto bundled_by = engine_owner();
+        require(delivery_test || bundled_by.empty() || same(bundled_by, target),
+            L"Системные компоненты уже закреплены за другой установкой Apology.");
         if (!delivery_test && !engine_present(target) &&
             !((mode == Mode::repair || mode == Mode::update) && managed_factory(target))) {
             require(IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED),
@@ -565,12 +568,14 @@ bool remove_factory_desktop_shortcut()
     return desktop && start;
 }
 
-int install_factory_engine(const fs::path& executable)
+int install_factory_engine(const fs::path& executable, const fs::path& target)
 {
     std::vector<Handle> held;
     pin_directories(executable.parent_path(), held);
     const auto verified = open_read(executable);
     require(hash(verified, true) == engine_hash, L"Установщик движка отличается от утверждённого файла.");
+    const auto packages = engine_package_baseline();
+    claim_engine(target);
     auto args = quoted(executable) + L" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=russian"
         L" /RESTARTEXITCODE=3010 /NOICONS /NOCLOSEAPPLICATIONS";
     STARTUPINFOW si{};
@@ -582,12 +587,15 @@ int install_factory_engine(const fs::path& executable)
     const Handle process(pi.hProcess), thread(pi.hThread);
     require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с установщиком движка.");
     DWORD code = 1;
-    GetExitCodeProcess(process, &code);
+    require(GetExitCodeProcess(process, &code), L"Не удалось получить результат установки движка.");
+    record_engine_packages(packages);
     return static_cast<int>(code);
 }
 
 void provision_engine(const fs::path& target, const fs::path& stage, Control& control, HWND owner)
 {
+    const auto registered = engine_owner();
+    require(registered.empty() || same(registered, target), L"Системные компоненты уже закреплены за другой установкой Apology.");
     const auto stock = stock_client();
     const auto program = known(FOLDERID_ProgramFiles) / L"XANTARES";
     const bool own_engine = managed_factory(target);
@@ -607,7 +615,7 @@ void provision_engine(const fs::path& target, const fs::path& stage, Control& co
         closed(target, true);
         if (!plain(marker, false)) save_journal(marker, "1");
         control.report({L"Устанавливаем системные компоненты", L"Windows может запросить права для драйвера.", 0, 0, 0, false, false});
-        const auto code = run_elevated(L"--install-factory-engine " + quoted(stage / L"EngineSetup.exe"), owner);
+        const auto code = run_elevated(L"--install-factory-engine " + quoted(stage / L"EngineSetup.exe") + L" " + quoted(target), owner);
         if (code == 3010) throw Error{L"Перезагрузите Windows и снова откройте ApologySetup, чтобы завершить установку."};
         if (code) throw Error{L"Не удалось установить движок XANTARES. Код Windows " + std::to_wstring(code) + L"."};
         require(engine_driver_registered(), L"Установщик движка не зарегистрировал драйвер Android.");
@@ -643,7 +651,7 @@ void install(const fs::path& target, const fs::path& stage, const Release& relea
     transaction(target, stage, release.version, false);
 }
 
-void uninstall(const fs::path& target, bool keep, Control& control)
+void uninstall(const fs::path& target, bool keep, Control& control, HWND owner)
 {
     control.report({L"Удаляем Apology", L"Возвращаем прежние файлы и удаляем ярлыки.", 0, 0, 0, false, false});
     const auto request = removal_request(target);
@@ -654,7 +662,31 @@ void uninstall(const fs::path& target, bool keep, Control& control)
     } else save_journal(request, keep ? "1" : "0");
     if (!installed_version(target).empty() || plain(state(target) / L"pending" / L"ready", false))
         transaction(target, {}, {}, true);
+    const auto bundled_by = engine_owner();
+    const auto engine_removal = state(target) / L"bundled-engine-removal";
+    const bool owned_engine = !bundled_by.empty() && same(bundled_by, target);
+    if (owned_engine || plain(engine_removal, false)) {
+        for (const auto name : {L"Xantares.Native.json", L"installation.id", L"stock-android.flag"}) {
+            const auto file = target / name;
+            if (plain(file, false)) require(DeleteFileW(file.c_str()), L"Не удалось удалить настройки компонентов Android.");
+        }
+    }
     remove_factory_client(target, keep, control);
+    if (owned_engine) {
+        if (!plain(engine_removal, false)) save_journal(engine_removal, "1");
+        control.report({L"Удаляем компоненты Android", L"Windows может запросить права для удаления драйвера.", 0, 0, 0, false, false});
+        const auto code = run_elevated(L"--remove-bundled-engine " + quoted(target), owner);
+        if (code == 3010)
+            throw Error{L"Перезагрузите Windows и повторно откройте удаление Apology, чтобы завершить очистку."};
+        require(code == 0, L"Не удалось удалить компоненты Android. Закройте Apology и повторите операцию.");
+    }
+    if (plain(engine_removal, false)) {
+        require(engine_owner().empty(), L"Операция с системными компонентами Android ещё не завершена.");
+        require(remove_stock_link(known(FOLDERID_Desktop) / L"XANTARES.lnk", stock_client() / L"Bluestacks.exe"),
+            L"Не удалось удалить ярлык компонентов Android.");
+        remove_engine_user_data();
+        require(DeleteFileW(engine_removal.c_str()), L"Не удалось закрыть журнал удаления компонентов Android.");
+    }
     if (!keep) {
         const auto user = known(FOLDERID_LocalAppData) / L"Apology";
         for (const auto* folder : {L"backgrounds", L"Apology-Presets"}) remove_tree(user / folder);
@@ -731,7 +763,7 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         const auto gate = lock_client(target);
         recover(target);
     }
-    if (mode == Mode::remove) { uninstall(target, keep, control); return; }
+    if (mode == Mode::remove) { uninstall(target, keep, control, owner); return; }
     auto license = license_client();
     const auto installed = installed_version(target);
     if (mode == Mode::repair && !installed.empty() && (!session || session->release.version != installed))
@@ -836,9 +868,12 @@ void audit_zip(const fs::path& sandbox, const fs::path& manifest, const fs::path
     }
 }
 
+void test_engine_cleanup(const fs::path& scratch);
+
 void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path& bad, const fs::path& path_attack)
 {
     Scratch test(sandbox);
+    test_engine_cleanup(test.path);
     Control control;
     control.report = [](Status) {};
     auto rejected = [&](const fs::path& archive, const wchar_t* label) {
@@ -914,6 +949,9 @@ void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path
     require(installed_version(root).empty() && !plain(root / L"ApologyLauncher.exe", false), L"Removal failed");
     require(small_file(root / L"presets.ini", 100) == "custom sensitivity" &&
         small_file(root / L"userdata.vdi", 100) == "Android data", L"User data changed");
+    transaction(root, v2, "102.0.1", false);
+    require(installed_version(root) == "102.0.1" && small_file(root / L"ApologyLauncher.exe", 100) == "second",
+        L"Reinstallation after removal failed");
 }
 #endif
 }
