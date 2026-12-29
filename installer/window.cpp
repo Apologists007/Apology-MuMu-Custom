@@ -269,7 +269,7 @@ struct Window {
             if (action != Mode::remove) text(dc, L"Лицензионный ключ", 376, 187, 430, 27, label_font, ink);
         } else if (page == Page::folder) {
             heading = action == Mode::remove ? L"Удалить Apology?" : L"Папка установки";
-            detail = action == Mode::remove ? L"Apology будет удалена из указанной папки." :
+            detail = action == Mode::remove ? L"Будут удалены Apology и установленные вместе с ней компоненты Android." :
                 L"При первой установке мастер также подготовит движок и необходимые компоненты Windows.";
             text(dc, L"Путь к Apology", 376, 212, 430, 27, label_font, ink);
         } else if (page == Page::progress) {
@@ -519,19 +519,30 @@ int run_setup(HINSTANCE instance, int show)
 {
     using namespace setup;
     int result = 1;
-#if !defined(APOLOGY_UNINSTALLER) || defined(APOLOGY_SETUP_TESTS)
     int count = 0;
     const std::unique_ptr<wchar_t*, decltype(&LocalFree)> arguments(
         CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
     const auto args = arguments.get();
-#endif
+    const std::wstring_view command = args && count >= 2 ? args[1] : L"";
+    if (command == L"--remove-bundled-engine" || command == L"--install-factory-engine") {
+        const Handle gate(CreateMutexW(nullptr, FALSE, L"Global\\Apology.BundledEngine.Maintenance"));
+        if (!gate.valid()) return 1;
+        const auto wait = WaitForSingleObject(gate, 0);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return 1;
+        try {
+            if (command == L"--remove-bundled-engine") {
+                if (count == 3) result = remove_engine(args[2]);
+                if (count == 4 && std::wstring_view(args[3]) == L"--discover") result = remove_engine(args[2], true);
+            }
 #ifndef APOLOGY_UNINSTALLER
-    if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
-        try { result = install_factory_engine(args[2]); }
-        catch (const std::exception&) { result = 1; }
+            if (command == L"--install-factory-engine" && count == 4) result = install_factory_engine(args[2], args[3]);
+#endif
+        } catch (const std::exception&) { result = 1; }
         catch (const Error&) { result = 1; }
+        ReleaseMutex(gate);
         return result;
     }
+#ifndef APOLOGY_UNINSTALLER
     if (args && count == 2 && std::wstring_view(args[1]) == L"--remove-stock-shortcuts") {
         try { result = remove_factory_desktop_shortcut() ? 0 : 1; }
         catch (const Error&) { result = 1; }

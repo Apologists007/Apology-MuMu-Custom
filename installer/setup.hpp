@@ -88,10 +88,29 @@ void download(Client& license, Session session, HANDLE part, Control& control);
 void provision_engine(const fs::path& target, const fs::path& work, Control& control, HWND owner);
 void extract(HANDLE archive, const fs::path& stage, Control& control);
 void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files);
-int install_factory_engine(const fs::path& executable);
+fs::path engine_owner();
+void claim_engine(const fs::path& target);
+std::wstring engine_package_baseline();
+void record_engine_packages(const std::wstring& baseline);
+enum class EngineSetupStatus : DWORD {
+    verify = 2101,
+    inspect = 2102,
+    conflict = 2103,
+    launch = 2104,
+    wait = 2105,
+    inventory = 2106,
+    vendor_base = 0x21000000,
+};
+struct EnginePaths { fs::path program, data, volumes; };
+EnginePaths engine_paths();
+bool discover_bundled_engine(const EnginePaths& paths);
+int remove_engine(const fs::path& target, bool discover = false);
+void remove_engine_user_data(const EnginePaths& paths);
+bool remove_factory_shortcuts(const fs::path& engine);
+int install_factory_engine(const fs::path& executable, const fs::path& target);
 bool remove_factory_desktop_shortcut();
 void install(const fs::path& target, const fs::path& stage, const Release& release, Mode mode, Control& control);
-void uninstall(const fs::path& target, bool keep, Control& control);
+void uninstall(const fs::path& target, bool keep, Control& control, HWND owner = nullptr, bool allow_discovery = false);
 void preflight(const fs::path& target, Mode mode);
 void register_installation(const fs::path& target, const std::string& version);
 void unregister_installation(const fs::path& target);
