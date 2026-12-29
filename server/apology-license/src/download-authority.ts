@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { bytes, db, errorResponse, exact, fail, first, id, now, q, readBody, response, time, unb64, uuid, type DB, type Env } from "./common";
 import { importDevice, splitJws } from "./crypto";
-import { chunkCap, objectKey, readDaily, releaseVersion, sessionDaily, type Release } from "./release-common";
+import { chunkCap, objectKey, readDaily, readWindowBytes, readWindowRequests, readWindowSeconds, releaseVersion, sessionDaily, type Release } from "./release-common";
 
 type Online = {
  device_key: string; decision: string; license_id: string; activation_id: string;
@@ -100,10 +100,10 @@ async function authorize(req: Request, e: Env, d: DB, rid: string) {
   SELECT ?,r.id,s.license_id,unixepoch(),min(unixepoch()+120,s.expires_at,coalesce(a.expires_at,unixepoch()+120)),?,?
   ${liveSession}
   AND NOT EXISTS(SELECT 1 FROM download_events WHERE license_id=s.license_id AND ended_at IS NULL AND deadline>unixepoch())
-  AND (SELECT count(*) FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-60)
-    < CASE WHEN r.pilot_license_id IS NOT NULL THEN 60 ELSE 12 END
+  AND (SELECT count(*)<? AND coalesce(sum(bytes),0)+?<=?
+    FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-?)
   AND coalesce((SELECT reads FROM download_usage WHERE day=unixepoch()/86400),0)<?
-  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readDaily).first<{deadline: number}>();
+  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readWindowRequests, length, readWindowBytes, readWindowSeconds, readDaily).first<{deadline: number}>();
  if (!event) {
   if (await first(d, "SELECT id FROM download_events WHERE id=?", requestId)) return replay();
   if (!await first(d, `SELECT s.id ${liveSession}`, sid)) return denied();

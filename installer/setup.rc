@@ -7,8 +7,13 @@
 104 RCDATA "reshade-6.9.1-apology/deps/openxr/LICENSE"
 
 VS_VERSION_INFO VERSIONINFO
+#ifdef APOLOGY_UNINSTALLER
  FILEVERSION 102,0,4,0
  PRODUCTVERSION 102,0,4,0
+#else
+ FILEVERSION 102,0,5,0
+ PRODUCTVERSION 102,0,5,0
+#endif
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -19,13 +24,15 @@ BEGIN
 #ifdef APOLOGY_UNINSTALLER
    VALUE "FileDescription", "Apology Uninstaller"
    VALUE "OriginalFilename", "ApologyUninstall.exe"
+   VALUE "FileVersion", "102.0.4"
+   VALUE "ProductVersion", "102.0.4"
 #else
    VALUE "FileDescription", "Apology Setup"
    VALUE "OriginalFilename", "ApologySetup.exe"
+   VALUE "FileVersion", "102.0.5"
+   VALUE "ProductVersion", "102.0.5"
 #endif
    VALUE "ProductName", "Apology"
-   VALUE "FileVersion", "102.0.4"
-   VALUE "ProductVersion", "102.0.4"
   END
  END
  BLOCK "VarFileInfo"

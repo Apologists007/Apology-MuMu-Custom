@@ -612,11 +612,12 @@ void provision_engine(const fs::path& target, const fs::path& stage, Control& co
         if (code) throw Error{L"Не удалось установить движок XANTARES. Код Windows " + std::to_wstring(code) + L"."};
         require(engine_driver_registered(), L"Установщик движка не зарегистрировал драйвер Android.");
     }
-    if (plain(marker, false)) {
-        if (!remove_factory_desktop_shortcut())
-            require(run_elevated(L"--remove-stock-shortcuts", owner) == 0, L"Не удалось убрать штатный ярлык XANTARES.");
+    require(remove_stock_link(known(FOLDERID_Desktop) / L"XANTARES.lnk", engine),
+        L"Не удалось убрать штатный ярлык с рабочего стола.");
+    if (!remove_factory_desktop_shortcut())
+        require(run_elevated(L"--remove-stock-shortcuts", owner) == 0, L"Не удалось убрать штатный ярлык движка.");
+    if (plain(marker, false))
         require(DeleteFileW(marker.c_str()), L"Не удалось завершить запись системной установки.");
-    }
     for (const auto name : {L"Xantares.Native.json", L"installation.id"}) {
         if (!plain(target / name, false) && plain(stock / name, false))
             copy_checked(stock / name, target / name);
