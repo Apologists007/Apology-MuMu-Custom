@@ -3,6 +3,8 @@
 #include <QEvent>
 #include <QGenericPlugin>
 #include <QLineEdit>
+#include <QDir>
+#include <QProcess>
 #include <QPushButton>
 #include <QTimer>
 #include <QTextStream>
@@ -160,6 +162,19 @@ public:
                 button->setAutoDefault(false);
                 container->layout()->addWidget(button);
                 connect(button,&QPushButton::clicked,this,[this,button] { license.show(button->window()); });
+                const QDir client(QCoreApplication::applicationDirPath());
+                const auto launcher = client.filePath("ApologyLauncher.exe");
+                if (safe->objectName() == "BindsSettingsPage" && client.exists("ApologyUpdater.exe")) {
+                    auto *updates = new QPushButton(QStringLiteral("Обновления Apology"),container);
+                    updates->setObjectName("ApologyUpdatesButton");
+                    updates->setAutoDefault(false);
+                    container->layout()->addWidget(updates);
+                    connect(updates,&QPushButton::clicked,this,[updates,launcher] {
+                        if (!QProcess::startDetached(launcher, {"--updates"}))
+                            QMessageBox::warning(updates, QStringLiteral("Обновления Apology"),
+                                QStringLiteral("Не удалось открыть средство обновления."));
+                    });
+                }
             });
         }
         if ((widget->objectName()=="XantaresTabs" || widget->objectName()=="XantaresTitleBar") && !offered) {

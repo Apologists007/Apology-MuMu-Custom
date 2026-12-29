@@ -135,9 +135,9 @@ void change_file(const fs::path& target, const std::optional<fs::path>& source, 
         L"Windows отказала в замене файла. Закройте Apology и проверьте права на папку.");
 }
 
-void recover(const fs::path& root)
+void recover(const fs::path& root, bool ota = false)
 {
-    const auto pending = state(root) / L"pending";
+    const auto pending = state(root) / (ota ? L"ota-pending" : L"pending");
     if (!plain(pending, true)) return;
     const auto ready = pending / L"ready";
     if (plain(ready, false)) {
@@ -145,6 +145,7 @@ void recover(const fs::path& root)
             const auto flags = small_file(ready, 64);
             auto list = managed();
             list.push_back(".apology-setup/installed");
+            if (flags.size() + 1 == list.size()) list.erase(list.end() - 2); // Pre-OTA journal.
             require(flags.size() == list.size() && flags.find_first_not_of("01") == std::string::npos,
                 L"Журнал незавершённого обновления повреждён.");
             for (size_t i = 0; i < list.size(); ++i) {
@@ -183,6 +184,7 @@ void transaction(const fs::path& root, const fs::path& source, const std::string
     const auto pending = state(root) / L"pending";
     const auto baseline = state(root) / L"baseline";
     const auto gate = lock_client(root);
+    recover(root, true);
     recover(root);
     auto list = managed();
     list.push_back(".apology-setup/installed");
@@ -196,7 +198,8 @@ void transaction(const fs::path& root, const fs::path& source, const std::string
             const auto path = wide(item);
             const auto previous = baseline / L"previous" / path;
             const auto next = remove ? (plain(previous, false) ? std::optional<fs::path>(previous) : std::nullopt) :
-                std::optional<fs::path>(source / path);
+                (item == "ApologyUpdater.exe" && !plain(source / path, false) ? std::nullopt :
+                    std::optional<fs::path>(source / path));
             change_file(root / path, next, pending / L"swap");
         }
         if (!remove) save(pending / L"version", version);
@@ -211,7 +214,7 @@ void transaction(const fs::path& root, const fs::path& source, const std::string
 }
 
 void verify_client(const fs::path& root, const fs::path& stage, const std::string& version, bool app, Control& control,
-                   std::vector<Handle>* held = nullptr)
+                   std::vector<Handle>* held = nullptr, bool overlay = false)
 {
     if (held) {
         pin_directories(stage, *held);
@@ -226,9 +229,13 @@ void verify_client(const fs::path& root, const fs::path& stage, const std::strin
         const auto payload = protocol::parse(std::string_view(data).substr(sig), 65536);
         protocol::fields(payload, {"schema", "version", "files"});
         const auto& files = payload.at("files");
+        const auto count = std::size(release_files);
         require(payload.at("schema") == "Apology.Windows.Release/1" && payload.at("version") == version &&
-            files.is_array() && files.size() == std::size(release_files), L"Состав манифеста запуска не соответствует выпуску.");
-        for (size_t i = 0; i < std::size(release_files); ++i) {
+            files.is_array() && (files.size() == count || (!overlay && files.size() + 1 == count)),
+            L"Состав манифеста запуска не соответствует выпуску.");
+        if (files.size() != count)
+            require(!plain(stage / L"ApologyUpdater.exe", false), L"Средство обновления отсутствует в подписи выпуска.");
+        for (size_t i = 0; i < files.size(); ++i) {
             const auto& policy = release_files[i];
             const auto& item = files.at(i);
             protocol::fields(item, {"root", "path", "bytes", "sha256"});
@@ -237,7 +244,8 @@ void verify_client(const fs::path& root, const fs::path& stage, const std::strin
             const auto& list = managed();
             const bool owned = std::find(list.begin(), list.end(), policy.path) != list.end();
             if (app != owned) continue;
-            const auto path = (owned ? stage : root) / policy.wide_path;
+            const auto staged = stage / policy.wide_path;
+            const auto path = owned && (!overlay || plain(staged, false)) ? staged : root / policy.wide_path;
             if (held) pin_directories(path.parent_path(), *held);
             auto file = open_read(path);
             const auto bytes = protocol::integer(item.at("bytes"), owned ? 1 : 0, 4000000000LL);
@@ -719,6 +727,111 @@ void launch(const fs::path& target)
     CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
 }
 
+std::string recover_update(const fs::path& target)
+{
+    require(!delivery_test && plain(target, true) && !plain(removal_request(target), false),
+        L"Установка Apology недоступна для обновления.");
+    {
+        const auto gate = lock_client(target);
+        require(!plain(state(target) / L"pending" / L"ready", false),
+            L"Завершите незаконченные действия в мастере установки Apology.");
+        if (plain(state(target) / L"ota-pending", true)) {
+            closed(target);
+            recover(target, true);
+        }
+    }
+    const auto version = installed_version(target);
+    require(!version.empty(), L"Установленный выпуск Apology не найден.");
+    version_numbers(version);
+    Control control;
+    verify_client(target, target, version, true, control, nullptr, true);
+    return version;
+}
+
+std::string update_version(const Release& release, const std::string& base)
+{
+    const std::string suffix = "-ota." + base;
+    require(release.version.size() > suffix.size() &&
+        release.version.compare(release.version.size() - suffix.size(), suffix.size(), suffix) == 0,
+        L"Обновление предназначено для другой версии Apology.");
+    const auto next = release.version.substr(0, release.version.size() - suffix.size());
+    require(next.find('-') == std::string::npos && version_numbers(next) > version_numbers(base),
+        L"Предыдущая версия Apology заблокирована.");
+    return next;
+}
+
+void apply_update(const fs::path& target, const Session& session, const std::string& base, Control& control)
+{
+    const auto next = update_version(session.release, base);
+    require(session.release.size <= 128ULL * 1024 * 1024, L"Пакет обновления слишком велик.");
+    const auto cache = known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache";
+    directories(cache, true);
+    const auto wizard = exclusive_file(cache / L"operation.lock", L"Другая операция Apology уже выполняется.");
+    const auto archive = cache / (L"ota-" + wide(session.release.digest) + L".part");
+    Scratch scratch(cache);
+    const auto stage = scratch.path / L"stage";
+    auto license = license_client();
+    {
+        const auto part = exclusive_file(archive, L"Не удалось открыть файл обновления.");
+        space(cache, 2 * session.release.size + 64ULL * 1024 * 1024);
+        download(license, session, part, control);
+        control.report({L"Проверяем обновление", L"Распаковываем подписанный пакет."});
+        extract_update(part, stage, control);
+    }
+    confirm_license(license, control);
+    commit_update(target, stage, base, next, control);
+    DeleteFileW(archive.c_str());
+}
+
+void commit_update(const fs::path& target, const fs::path& stage, const std::string& base, const std::string& next, Control& control)
+{
+    {
+        const auto gate = lock_client(target);
+        closed(target);
+        recover(target, true);
+        require(installed_version(target) == base && !plain(removal_request(target), false) &&
+                !plain(state(target) / L"pending" / L"ready", false),
+            L"Версия Apology изменилась. Проверьте обновления снова.");
+        verify_client(target, target, base, true, control, nullptr, true);
+        const auto pending = state(target) / L"ota-pending";
+        auto list = managed();
+        list.push_back(".apology-setup/installed");
+        std::vector<std::string> changes;
+        for (const auto& name : managed())
+            if (plain(stage / wide(name), false)) changes.push_back(name);
+        // Commit the manifest after its components.
+        const auto manifest = std::find(changes.begin(), changes.end(), "Apology.release");
+        require(manifest != changes.end(), L"В обновлении отсутствует манифест запуска.");
+        std::rotate(manifest, manifest + 1, changes.end());
+        control.checkpoint();
+        {
+            std::vector<Handle> verified;
+            verify_client(target, stage, next, true, control, &verified, true);
+            verify_client(target, stage, next, false, control, &verified, true);
+        }
+        control.checkpoint();
+        snapshot(target, pending, list);
+        try {
+            const auto total = static_cast<Count>(changes.size() + 1);
+            Count done = 0;
+            for (const auto& name : changes) {
+                control.report({L"Устанавливаем обновление", wide(name), done++, total, 0, false, false});
+                change_file(target / wide(name), stage / wide(name), pending / L"swap");
+            }
+            save(pending / L"version", next);
+            change_file(state(target) / L"installed", pending / L"version", pending / L"swap");
+            verify_client(target, target, next, true, control, nullptr, true);
+            verify_client(target, target, next, false, control, nullptr, true);
+            control.report({L"Устанавливаем обновление", L"Проверка завершена.", total, total, 0, false, false});
+            require(DeleteFileW((pending / L"ready").c_str()), L"Не удалось зафиксировать обновление.");
+        } catch (...) {
+            recover(target, true);
+            throw;
+        }
+        remove_tree(pending);
+    }
+}
+
 void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner)
 {
     const auto cache = known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache";
@@ -726,8 +839,9 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
     const auto wizard = exclusive_file(cache / L"operation.lock", L"Другой мастер Apology уже выполняет операцию.");
     preflight(target, mode);
     control.checkpoint();
-    if (plain(state(target) / L"pending", true)) {
+    if (plain(state(target) / L"pending", true) || plain(state(target) / L"ota-pending", true)) {
         const auto gate = lock_client(target);
+        recover(target, true);
         recover(target);
     }
     if (mode == Mode::remove) { uninstall(target, keep, control); return; }
@@ -833,6 +947,50 @@ void audit_zip(const fs::path& sandbox, const fs::path& manifest, const fs::path
                 L"Reinstallation after removal did not preserve local data");
         }
     }
+}
+
+void offline_update(const fs::path& sandbox, const fs::path& old_stage, const std::string& base,
+                    const fs::path& manifest, const fs::path& archive)
+{
+    Control control;
+    control.report = [](Status) {};
+    Scratch test(sandbox);
+    const auto root = test.path / L"client";
+    prepare_factory_client(root, old_stage, base, control);
+    transaction(root, old_stage, base, false);
+    save(root / L"profiles.ini", "custom resolution");
+    save(root / L"userdata.vdi", "Android data fixture");
+    save(root / L"installation.id", "existing binding");
+    auto token = small_file(manifest, 16384);
+    token.erase(token.find_last_not_of("\r\n \t") + 1);
+    const auto release = audit_manifest(token);
+    const auto next = update_version(release, base);
+    const auto zip = open_read(archive);
+    require(length(zip) == release.size && hash(zip, false, &control) == release.digest, L"OTA archive integrity failed");
+    const auto stage = test.path / L"stage";
+    extract_update(zip, stage, control);
+    {
+        const auto held = open_read(root / L"Apology.release");
+        bool blocked = false;
+        try { commit_update(root, stage, base, next, control); }
+        catch (const Error&) { blocked = true; }
+        require(blocked && installed_version(root) == base && !plain(state(root) / L"ota-pending", true),
+            L"OTA failed to roll back after a locked manifest");
+        verify_client(root, root, base, true, control);
+    }
+    {
+        const auto pending = state(root) / L"ota-pending";
+        auto list = managed();
+        list.push_back(".apology-setup/installed");
+        snapshot(root, pending, list);
+        change_file(root / L"Apology.release", stage / L"Apology.release", pending / L"swap");
+    }
+    require(recover_update(root) == base, L"Interrupted OTA was not recovered");
+    commit_update(root, stage, base, next, control);
+    require(recover_update(root) == next, L"OTA version did not survive reopen");
+    require(small_file(root / L"profiles.ini", 128) == "custom resolution" &&
+            small_file(root / L"userdata.vdi", 128) == "Android data fixture" &&
+            small_file(root / L"installation.id", 128) == "existing binding", L"OTA changed a user file");
 }
 
 void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path& bad, const fs::path& path_attack)

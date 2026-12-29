@@ -96,4 +96,20 @@ int main(int argc, char **argv) {
     app.processEvents();
     const auto frame=loading.grab().toImage();
     if (frame.isNull() || frame.pixelColor(210,48)==frame.pixelColor(165,48)) return 17;
+
+    QWidget main;
+    main.resize(420,280);
+    QWidget titleBrand(&main);
+    titleBrand.setObjectName("XantaresRgbBrand");
+    titleBrand.setGeometry(80,0,260,40);
+    QWidget backdrop(&main);
+    backdrop.setObjectName("AppLaunchBackdrop");
+    backdrop.setGeometry(0,40,420,240);
+    main.show();
+    app.processEvents();
+    const auto withTitle = backdrop.grab().toImage();
+    titleBrand.hide();
+    const auto withoutTitle = backdrop.grab().toImage();
+    if (withTitle.copy(180,24,60,75) == withoutTitle.copy(180,24,60,75)) return 18;
+    if (withTitle.copy(180,120,60,55) != withoutTitle.copy(180,120,60,55)) return 19;
 }

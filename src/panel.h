@@ -39,8 +39,6 @@ public:
         hideNativeDensity();
         layout->addStretch();
 
-        w->setReadOnly(true);
-        h->setReadOnly(true);
         auto refresh = [this] {
             const auto size = currentSize();
             for (const auto &choice : choices)
@@ -113,8 +111,10 @@ private:
         const int right = parentWidget()->width() - 12;
         const int rowWidth = 3 * sizeButtonWidth + 2 * sizeButtonSpacing;
         const int left = qBound(0, origin.x(), qMax(0, right - rowWidth));
-        const int top = qMax(0, origin.y());
-        setGeometry(left, top, qMax(right - left, 0), qMax(parentWidget()->height() - top, 0));
+        int top = qMax(0, origin.y());
+        for (const auto &field : {widthField, heightField})
+            if (field) top = qMax(top, field->mapTo(parentWidget(), QPoint(0, field->height())).y());
+        setGeometry(left, top, qMax(right - left, 0), qMin(sizeHint().height(), qMax(parentWidget()->height() - top, 0)));
         raise();
     }
 

@@ -209,6 +209,8 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
                 }
                 throw Error{L"Сервер загрузки временно недоступен. Повторите попытку позже."};
             }
+            const bool ota_lookup = version && version->size() > 4 && version->compare(version->size()-4, 4, "-ota") == 0;
+            if (http.status == 404 && ota_lookup) throw NoUpdate{};
             if (http.status == 503 || http.status == 404) throw Error{L"Выпуск Apology сейчас недоступен для загрузки."};
             if (http.status == 409) continue;
             require(http.status == 201, L"Сервер отклонил доступ к скачиванию. Проверьте лицензию и время Windows.");
@@ -216,7 +218,7 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
                 L"Сервер вернул неподдерживаемый ответ.");
             const auto session = protocol::parse(http.body(), 16384);
             protocol::fields(session, {"session_id", "expires_at", "version", "manifest", "max_range_bytes"});
-            require(protocol::id(session.at("session_id")) == grant->challenge_id() && (!version || session.at("version") == *version),
+            require(protocol::id(session.at("session_id")) == grant->challenge_id() && (!version || ota_lookup || session.at("version") == *version),
                 L"Получен ответ для другой сессии загрузки.");
             const auto expires = protocol::integer(session.at("expires_at"), grant->server_time() + 1, grant->server_time() + 930);
             const auto block = static_cast<Count>(protocol::integer(session.at("max_range_bytes"), 1, 32 * 1024 * 1024));

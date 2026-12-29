@@ -126,13 +126,14 @@ function readManifest(path) {
     return manifest;
 }
 
-async function verifyRelease(manifest, roots) {
+async function verifyRelease(manifest, roots, stageOnly = false) {
     for (const [index, { root, path }] of inventory.entries()) {
         const entry = manifest.files[index];
         if (entry.root !== root || entry.path !== path || !Number.isSafeInteger(entry.bytes) ||
             (entry.bytes <= 0 && !(network && entry.bytes === 0 && externalClientFiles.has(path))) || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
             throw new Error(`Invalid release entry: ${root}/${path}`);
         }
+        if (stageOnly && externalClientFiles.has(path) && entry.bytes === 0) continue;
         const actual = await measure(roots[root], path);
         if ((entry.bytes && actual.bytes !== entry.bytes) || actual.sha256 !== entry.sha256) {
             throw new Error(`Release file mismatch: ${root}/${path}`);
@@ -194,6 +195,13 @@ async function main([command, ...args]) {
         const envelope = Buffer.concat([sign(null, payload, privateKey), payload]);
         writeFileSync(join(roots.client, manifestName), envelope, { flag: 'wx' });
         console.log(version);
+        return;
+    }
+    if (command === 'verify-network-stage' && network && args.length === 1) {
+        const client = resolve(args[0]);
+        const manifest = readManifest(join(client, manifestName));
+        await verifyRelease(manifest, {client}, true);
+        console.log(manifest.version);
         return;
     }
     if (command === 'verify-package' && args.length === 1) {

@@ -82,7 +82,7 @@ public:
             }
             if (id == "XantaresHome" && !wallpaperHomeTab(tabs)) return true;
             if (id == "XantaresHome" || id == "AppLaunchBackdrop" || bootView) {
-                drawHome(widget, bootView || id == "AppLaunchBackdrop");
+                drawHome(widget, (bootView || id == "AppLaunchBackdrop") && ownsLaunchBrand(widget));
                 return true;
             }
             if (id == "XantaresTitleBar" || id == "XantaresSidebar") {
@@ -596,6 +596,15 @@ private:
         }
         QPainter painter(widget);
         gothic::frame(painter, area.adjusted(1.5, 1.5, -1.5, -1.5), palette());
+    }
+
+    static bool ownsLaunchBrand(QWidget *widget) {
+        // The title bar already paints the crest and name.
+        for (auto *titleBrand : widget->window()->findChildren<QWidget *>("XantaresRgbBrand"))
+            if (titleBrand->isVisible() && titleBrand->width() > 0 && titleBrand->height() > 0) return false;
+        for (auto *backdrop : widget->findChildren<QWidget *>("AppLaunchBackdrop"))
+            if (backdrop->isVisible() && backdrop->width() >= 240 && backdrop->height() >= 140) return false;
+        return true;
     }
 
     void drawHome(QWidget *widget, bool loading) {
