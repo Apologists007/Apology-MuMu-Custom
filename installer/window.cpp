@@ -503,106 +503,114 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
 }
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+namespace {
+struct Graphics {
+    ULONG_PTR token = 0;
+    Graphics() {
+        Gdiplus::GdiplusStartupInput input;
+        setup::require(Gdiplus::GdiplusStartup(&token, &input, nullptr) == Gdiplus::Ok,
+            L"Не удалось запустить графический интерфейс установщика.");
+    }
+    ~Graphics() { Gdiplus::GdiplusShutdown(token); }
+};
+
+int run_setup(HINSTANCE instance, int show)
 {
     using namespace setup;
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
-    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    Gdiplus::GdiplusStartupInput input;
-    ULONG_PTR graphics = 0;
-    if (Gdiplus::GdiplusStartup(&graphics, &input, nullptr) != Gdiplus::Ok) return 1;
     int result = 1;
-    try {
-        Window view;
-        int count = 0;
-        const auto args = CommandLineToArgvW(GetCommandLineW(), &count);
-        if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
-            try { result = install_factory_engine(args[2]); }
-            catch (const std::exception&) { result = 1; }
-            catch (const Error&) { result = 1; }
-            LocalFree(args);
-            Gdiplus::GdiplusShutdown(graphics);
-            if (SUCCEEDED(com)) CoUninitialize();
-            return result;
-        }
-        if (args && count == 2 && std::wstring_view(args[1]) == L"--remove-stock-shortcuts") {
-            try { result = remove_factory_desktop_shortcut() ? 0 : 1; }
-            catch (const Error&) { result = 1; }
-            LocalFree(args);
-            Gdiplus::GdiplusShutdown(graphics);
-            if (SUCCEEDED(com)) CoUninitialize();
-            return result;
-        }
+    int count = 0;
+    const std::unique_ptr<wchar_t*, decltype(&LocalFree)> arguments(
+        CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
+    const auto args = arguments.get();
+    if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
+        try { result = install_factory_engine(args[2]); }
+        catch (const std::exception&) { result = 1; }
+        catch (const Error&) { result = 1; }
+        return result;
+    }
+    if (args && count == 2 && std::wstring_view(args[1]) == L"--remove-stock-shortcuts") {
+        try { result = remove_factory_desktop_shortcut() ? 0 : 1; }
+        catch (const Error&) { result = 1; }
+        return result;
+    }
 #ifdef APOLOGY_SETUP_TESTS
-        if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-transfer") {
-            try {
-                Handle part(CreateFileW(args[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-                require(part.valid(), L"Unable to create test part file");
-                offline_transfer(part, std::stoull(args[3]), utf8(args[4]), args[5]);
-                result = 0;
-            } catch (...) { result = 1; }
-            LocalFree(args);
-            return result;
-        }
-        if (args && count == 5 && std::wstring_view(args[1]) == L"--audit-zip") {
-            try { audit_zip(args[2], args[3], args[4]); result = 0; }
-            catch (const Error& e) { OutputDebugStringW(e.text.c_str()); result = 1; }
-            catch (const std::exception&) { result = 1; }
-            LocalFree(args);
-            return result;
-        }
-        if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-test") {
-            try { offline_tests(args[2], args[3], args[4], args[5]); result = 0; }
-            catch (const Error& e) { OutputDebugStringW(e.text.c_str()); result = 1; }
-            LocalFree(args);
-            return result;
-        }
-        if (args && count == 4 && std::wstring_view(args[1]) == L"--render") {
-            view.render(args[2], std::wstring_view(args[3]) == L"progress");
-            LocalFree(args);
-            return 0;
-        }
+    if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-transfer") {
+        try {
+            Handle part(CreateFileW(args[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+            require(part.valid(), L"Unable to create test part file");
+            offline_transfer(part, std::stoull(args[3]), utf8(args[4]), args[5]);
+            result = 0;
+        } catch (...) { result = 1; }
+        return result;
+    }
+    if (args && count == 5 && std::wstring_view(args[1]) == L"--audit-zip") {
+        try { audit_zip(args[2], args[3], args[4]); result = 0; }
+        catch (const Error& e) { OutputDebugStringW(e.text.c_str()); result = 1; }
+        catch (const std::exception&) { result = 1; }
+        return result;
+    }
+    if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-test") {
+        try { offline_tests(args[2], args[3], args[4], args[5]); result = 0; }
+        catch (const Error& e) { OutputDebugStringW(e.text.c_str()); result = 1; }
+        return result;
+    }
+    if (args && count == 4 && std::wstring_view(args[1]) == L"--render") {
+        const Graphics graphics;
+        Window view;
+        view.render(args[2], std::wstring_view(args[3]) == L"progress");
+        return 0;
+    }
 #endif
-        if (args && count == 3 && std::wstring_view(args[1]) == L"--remove") {
-            view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true; view.target = args[2];
-        } else {
-            view.target = registered_client();
-            if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
-            if (!installed_version(view.target).empty()) view.action = Mode::update;
-            else {
-                const auto old = known(FOLDERID_ProgramData) / L"Apology" / L"Client";
-                if (GetFileAttributesW((old / L"Apology.release").c_str()) != INVALID_FILE_ATTRIBUTES) {
-                    view.target = old; view.action = Mode::update;
-                }
+    const Graphics graphics;
+    Window view;
+    if (args && count == 3 && std::wstring_view(args[1]) == L"--remove") {
+        view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true; view.target = args[2];
+    } else {
+        view.target = registered_client();
+        if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
+        if (!installed_version(view.target).empty()) view.action = Mode::update;
+        else {
+            const auto old = known(FOLDERID_ProgramData) / L"Apology" / L"Client";
+            if (GetFileAttributesW((old / L"Apology.release").c_str()) != INVALID_FILE_ATTRIBUTES) {
+                view.target = old; view.action = Mode::update;
             }
         }
-        if (args) LocalFree(args);
-        const auto style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        const auto icon = LoadIconW(instance, MAKEINTRESOURCEW(100));
-        const WNDCLASSW type{CS_HREDRAW | CS_VREDRAW, procedure, 0, 0, instance, icon,
-            LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"ApologySetupWindow"};
-        require(RegisterClassW(&type) != 0, L"Windows не удалось создать окно установщика.");
-        const unsigned dpi = GetDpiForSystem();
-        RECT size{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
-        AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi);
-        RECT work_area{};
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
-        const int w = size.right - size.left, h = size.bottom - size.top;
-        const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, L"Установка Apology", style,
-            (work_area.left + work_area.right - w) / 2, (work_area.top + work_area.bottom - h) / 2, w, h,
-            nullptr, nullptr, instance, &view);
-        require(window != nullptr, L"Windows не удалось открыть установщик.");
-        ShowWindow(window, show);
-        SetFocus(view.page == Page::license ? view.key : view.primary);
-        MSG message{};
-        while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-            if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
-                (GetFocus() == view.key || GetFocus() == view.folder)) view.command(primary_button, BN_CLICKED);
-            else if (!IsDialogMessageW(window, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
-        }
-        result = static_cast<int>(message.wParam);
-    } catch (const Error& failure) { MessageBoxW(nullptr, failure.text.c_str(), L"Установка Apology", MB_ICONERROR); }
-    Gdiplus::GdiplusShutdown(graphics);
+    }
+    const auto style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    const auto icon = LoadIconW(instance, MAKEINTRESOURCEW(100));
+    const WNDCLASSW type{CS_HREDRAW | CS_VREDRAW, procedure, 0, 0, instance, icon,
+        LoadCursorW(nullptr, IDC_ARROW), nullptr, nullptr, L"ApologySetupWindow"};
+    require(RegisterClassW(&type) != 0, L"Windows не удалось создать окно установщика.");
+    const unsigned dpi = GetDpiForSystem();
+    RECT size{0, 0, MulDiv(width, dpi, 96), MulDiv(height, dpi, 96)};
+    AdjustWindowRectExForDpi(&size, style, FALSE, 0, dpi);
+    RECT work_area{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
+    const int w = size.right - size.left, h = size.bottom - size.top;
+    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, L"Установка Apology", style,
+        (work_area.left + work_area.right - w) / 2, (work_area.top + work_area.bottom - h) / 2, w, h,
+        nullptr, nullptr, instance, &view);
+    require(window != nullptr, L"Windows не удалось открыть установщик.");
+    ShowWindow(window, show);
+    SetFocus(view.page == Page::license ? view.key : view.primary);
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN &&
+            (GetFocus() == view.key || GetFocus() == view.folder)) view.command(primary_button, BN_CLICKED);
+        else if (!IsDialogMessageW(window, &message)) { TranslateMessage(&message); DispatchMessageW(&message); }
+    }
+    result = static_cast<int>(message.wParam);
+    return result;
+}
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
+{
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    const auto com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    int result = 1;
+    try { result = run_setup(instance, show); }
+    catch (const setup::Error& failure) { MessageBoxW(nullptr, failure.text.c_str(), L"Установка Apology", MB_ICONERROR); }
     if (SUCCEEDED(com)) CoUninitialize();
     return result;
 }

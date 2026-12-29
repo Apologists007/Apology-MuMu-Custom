@@ -7,8 +7,8 @@
 104 RCDATA "reshade-6.9.1-apology/deps/openxr/LICENSE"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 102,0,3,0
- PRODUCTVERSION 102,0,3,0
+ FILEVERSION 102,0,4,0
+ PRODUCTVERSION 102,0,4,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -19,8 +19,8 @@ BEGIN
    VALUE "FileDescription", "Apology Setup"
    VALUE "ProductName", "Apology"
    VALUE "OriginalFilename", "ApologySetup.exe"
-   VALUE "FileVersion", "102.0.3"
-   VALUE "ProductVersion", "102.0.3"
+   VALUE "FileVersion", "102.0.4"
+   VALUE "ProductVersion", "102.0.4"
   END
  END
  BLOCK "VarFileInfo"
