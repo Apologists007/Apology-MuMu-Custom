@@ -13,9 +13,7 @@
 #include <json.hpp>
 #include <sodium.h>
 #include <apology/obfuscation.hpp>
-#ifdef APOLOGY_NETWORK_RELEASE
 #include "network-compat.hpp"
-#endif
 
 namespace {
 namespace fs = std::filesystem;
@@ -101,7 +99,7 @@ std::vector<unsigned char> read_small(HANDLE file, const fs::path &path)
     return bytes;
 }
 
-APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json &entry, std::string_view alternate = {})
+APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json &entry, std::string_view engine_path = {})
 {
     const auto size = file_size(file, path);
     if (!entry.at("bytes").is_number_unsigned())
@@ -128,7 +126,9 @@ APOLOGY_OBFUSCATE void verify_file(HANDLE file, const fs::path &path, const Json
     char hex[2 * sizeof(digest) + 1];
     crypto_hash_sha256_final(&state, digest);
     sodium_bin2hex(hex, sizeof(hex), digest, sizeof(digest));
-    if (std::string_view(hex) != alternate && (entry.at("sha256") != hex || (expected_size && expected_size != size)))
+    const std::string_view hash(hex);
+    if (hash != legacy_engine_hash(engine_path) && hash != factory_engine_hash(engine_path) &&
+        (entry.at("sha256") != hex || (expected_size && expected_size != size)))
         file_error(path, L"SHA-256 файла отличается от подписанного выпуска.");
 }
 
@@ -181,7 +181,7 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
             file_error(path, L"Подписанный манифест содержит неожиданный список файлов.");
         const fs::path target = (std::string_view(expected.root) == "client" ? client : reshade) / expected.wide_path;
 #ifdef APOLOGY_NETWORK_RELEASE
-        verify_file(held.open(target), target, entry, legacy_engine_hash(expected.path));
+        verify_file(held.open(target), target, entry, expected.path);
 #else
         verify_file(held.open(target), target, entry);
 #endif

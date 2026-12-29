@@ -23,9 +23,9 @@ async function cf(path, headers={}) {
 
 async function s3(...args) {
  const raw=execFileSync("aws",["s3api",...args,"--region","auto","--endpoint-url",
-  `https://${account}.r2.cloudflarestorage.com`,"--output","json","--no-cli-pager"],{
+  `https://${account}.r2.cloudflarestorage.com`,"--output","json"],{
    encoding:"utf8",stdio:["ignore","pipe","inherit"],maxBuffer:16*1024*1024,
-   env:{...process.env,AWS_REQUEST_CHECKSUM_CALCULATION:"when_required",AWS_RESPONSE_CHECKSUM_VALIDATION:"when_required"}
+   env:{...process.env,AWS_PAGER:"",AWS_REQUEST_CHECKSUM_CALCULATION:"when_required",AWS_RESPONSE_CHECKSUM_VALIDATION:"when_required"}
   });
  return raw.trim()?JSON.parse(raw):{};
 }
@@ -36,13 +36,14 @@ async function inventory() {
   const result=await cf("buckets?per_page=2",jurisdiction==="default"?{}:{"cf-r2-jurisdiction":jurisdiction});
   const list=result.result.buckets;
   if (result.result_info?.cursor || list.length !== (jurisdiction==="default"?1:0)
-    || (jurisdiction==="default" && (list[0].name!==bucket || list[0].storage_class!=="Standard")))
-   throw Error("Account must contain only the dedicated Standard release bucket");
+    || (jurisdiction==="default" && list[0].name!==bucket))
+   throw Error("Account must contain only the dedicated release bucket");
  }
- const [managed,custom,listing,multipart] = await Promise.all([
-  cf(`buckets/${bucket}/domains/managed`),cf(`buckets/${bucket}/domains/custom`),
+ const [details,managed,custom,listing,multipart] = await Promise.all([
+  cf(`buckets/${bucket}`),cf(`buckets/${bucket}/domains/managed`),cf(`buckets/${bucket}/domains/custom`),
   s3("list-objects-v2","--bucket",bucket),s3("list-multipart-uploads","--bucket",bucket,"--no-paginate")
  ]);
+ if (details.result.storage_class!=="Standard") throw Error("Release bucket must use Standard storage");
  if (managed.result.enabled!==false || custom.result.domains?.length!==0) throw Error("R2 public access must be disabled");
  if (multipart.IsTruncated || multipart.Uploads?.length) throw Error("Unfinished multipart upload exists");
  const objects=listing.Contents??[];

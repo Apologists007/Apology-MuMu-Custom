@@ -91,12 +91,16 @@ struct Request {
         const auto value = utf8(header(WINHTTP_QUERY_RETRY_AFTER));
         unsigned seconds = 0;
         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), seconds);
-        if (parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size()) return (std::max)(1u, seconds);
+        if (parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size()) {
+            require(seconds <= 120, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
+            return (std::max)(1u, seconds);
+        }
         SYSTEMTIME date{};
         FILETIME file{};
         if (WinHttpTimeToSystemTime(wide(value).c_str(), &date) && SystemTimeToFileTime(&date, &file)) {
             const ULARGE_INTEGER ticks{{file.dwLowDateTime, file.dwHighDateTime}};
             const auto when = static_cast<std::int64_t>(ticks.QuadPart / 10000000) - 11644473600LL;
+            require(when - now <= 120, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
             return static_cast<unsigned>((std::max)(std::int64_t{1}, when - now));
         }
         return 60;
@@ -199,8 +203,11 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
         try {
             Request http(L"POST", L"/v1/download-sessions", L"Content-Type: application/json\r\nAccept: application/json\r\n", body);
             if (http.status == 429 || (http.status == 503 && failure(http) != "DOWNLOADS_DISABLED")) {
-                control.wait(http.retry_after(grant->server_time()), L"Сервер загрузки просит подождать");
-                continue;
+                if (attempt < 3) {
+                    control.wait(http.retry_after(grant->server_time()), L"Сервер загрузки просит подождать");
+                    continue;
+                }
+                throw Error{L"Сервер загрузки временно недоступен. Повторите попытку позже."};
             }
             if (http.status == 503 || http.status == 404) throw Error{L"Выпуск Apology сейчас недоступен для загрузки."};
             if (http.status == 409) continue;
@@ -227,8 +234,14 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
 void download(Client& license, Session session, HANDLE part, Control& control)
 {
     const auto expected = session.release;
-    Count offset = 0;
+    Count offset = length(part);
+    if (offset > expected.size) {
+        seek(part, 0);
+        require(SetEndOfFile(part), L"Не удалось очистить повреждённую частичную загрузку.");
+        offset = 0;
+    }
     unsigned failures = 0;
+    unsigned server_retries = 0;
     bool reopen = false;
     std::vector<unsigned char> buffer(65536);
     while (offset < expected.size) {
@@ -249,6 +262,7 @@ void download(Client& license, Session session, HANDLE part, Control& control)
                 wide("Range: " + range + "\r\nX-Apology-Request: " + proof.request_id + "\r\nX-Apology-Time: " +
                     proof.timestamp + "\r\nX-Apology-Proof: " + proof.proof + "\r\nAccept-Encoding: identity\r\n"));
             if (http.status == 429 || (http.status == 503 && failure(http) != "DOWNLOADS_DISABLED")) {
+                require(++server_retries <= 6, L"Сервер скачивания временно недоступен. Загрузка сохранена. Попробуйте позже.");
                 control.wait(http.retry_after(session.authorization->server_time()), L"Сервер загрузки просит подождать");
                 continue;
             }
@@ -277,6 +291,8 @@ void download(Client& license, Session session, HANDLE part, Control& control)
                 offset += got;
             }
             failures = 0;
+            server_retries = 0;
+            require(FlushFileBuffers(part), L"Не удалось сохранить загруженный диапазон на диск.");
         } catch (const Paused&) {
             control.checkpoint();
         } catch (const NetworkError&) {
@@ -286,8 +302,11 @@ void download(Client& license, Session session, HANDLE part, Control& control)
         }
     }
     control.report({L"Проверяем архив", L"Сверяем размер и SHA-256 с подписанным манифестом.", expected.size, expected.size});
-    require(length(part) == expected.size && hash(part, false, &control) == expected.digest,
-        L"Архив повреждён. SHA-256 не совпадает с подписанным манифестом.");
+    if (length(part) != expected.size || hash(part, false, &control) != expected.digest) {
+        seek(part, 0);
+        require(SetEndOfFile(part) && FlushFileBuffers(part), L"Не удалось очистить повреждённый архив.");
+        throw Error{L"Архив повреждён. SHA-256 не совпадает с подписанным манифестом. Повторите загрузку."};
+    }
 }
 
 #ifdef APOLOGY_SETUP_TESTS
@@ -317,7 +336,7 @@ void offline_transfer(HANDLE part, Count size, const std::string& digest, const 
     try { download(license, {{"0.0.1-test", digest, size}, 32 * 1024 * 1024, 900, std::make_shared<Grant>()}, part, control); }
     catch (const Cancelled&) { require(mode == L"cancel" && interrupted, L"Cancellation was unexpected"); return; }
     if (resumed.valid()) resumed.get();
-    require(mode != L"cancel" && interrupted, L"The WinHTTP transfer did not exercise the requested interruption");
+    require(mode != L"cancel" && (interrupted || mode == L"cached"), L"The WinHTTP transfer did not exercise the requested interruption");
 }
 #endif
 }

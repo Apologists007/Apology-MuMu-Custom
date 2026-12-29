@@ -42,22 +42,19 @@ std::string name_at(HANDLE file, Count offset, unsigned count)
     return {name.begin(), name.end()};
 }
 
-std::map<Count, Entry> table(HANDLE archive)
+std::map<Count, Entry> table(HANDLE archive, std::vector<std::string> required,
+                             std::vector<std::string> allowed)
 {
     const auto size = length(archive);
     require(size >= 22, malformed);
     const auto tail = at(archive, size - 22, 22);
     const auto count = le(tail, 10);
     require(le(tail, 0, 4) == 0x06054b50 && !le(tail, 4, 4) && count == le(tail, 8) &&
-        count >= 1 && count <= managed().size() + 2 && !le(tail, 20), malformed);
+        count >= 1 && count <= allowed.size() && !le(tail, 20), malformed);
     const Count central = le(tail, 16, 4);
     require(central + le(tail, 12, 4) == size - 22, malformed);
     Count pos = central, expanded = 0;
     std::map<Count, Entry> entries;
-    auto required = managed();
-    if (delivery_test) required = {"README.txt", "payload.bin"};
-    auto allowed = required;
-    if (!delivery_test) allowed.push_back("EngineSetup.exe");
     for (unsigned i = 0; i < count; ++i) {
         const auto record = at(archive, pos, 46);
         require(le(record, 0, 4) == 0x02014b50 && !le(record, 34), malformed);
@@ -155,11 +152,9 @@ void expand(HANDLE archive, const Entry& item, HANDLE target, Control& control)
     }
     require(produced == item.size && crc == item.crc && FlushFileBuffers(target), malformed);
 }
-}
-
-void extract(HANDLE archive, const fs::path& stage, Control& control)
+void extract_entries(HANDLE archive, const fs::path& stage, Control& control,
+                     const std::map<Count, Entry>& entries)
 {
-    const auto entries = table(archive);
     Count required = 0;
     for (const auto& pair : entries) required += pair.second.size;
     space(stage, required + 64 * 1024 * 1024);
@@ -171,5 +166,19 @@ void extract(HANDLE archive, const fs::path& stage, Control& control)
         require(file.valid(), L"Не удалось создать безопасный файл распаковки.");
         expand(archive, item, file, control);
     }
+}
+}
+
+void extract(HANDLE archive, const fs::path& stage, Control& control)
+{
+    const auto required = delivery_test ? std::vector<std::string>{"README.txt", "payload.bin"} : managed();
+    auto allowed = required;
+    if (!delivery_test) allowed.insert(allowed.end(), {"EngineSetup.exe", "FactoryClient.zip", "FactorySHA256SUMS.txt"});
+    extract_entries(archive, stage, control, table(archive, required, allowed));
+}
+
+void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files)
+{
+    extract_entries(archive, stage, control, table(archive, files, files));
 }
 }

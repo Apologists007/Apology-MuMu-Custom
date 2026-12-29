@@ -184,13 +184,23 @@ test("private R2 delivery through named Service Binding", async t => {
   await status(open(ordinary.challenge,other),503,"DOWNLOADS_DISABLED");
   const scoped=await json(open(allowed.challenge,pilotDevice),201);
   assert.equal(scoped.version,version);
+  const recentReads=(releaseId,licenseId,count)=>database.prepare(`
+   WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequence WHERE n<?)
+   INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes,ended_at,outcome)
+   SELECT lower(hex(randomblob(16))),?,?,unixepoch(),unixepoch()+120,0,10,unixepoch(),'served' FROM sequence
+  `).bind(count,releaseId,licenseId).run();
+  await recentReads(pilot.id,pilotLicense.license.id,59);
   const bytes=await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),206);
   assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),file.subarray(0,10));
+  await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
   pilot=await json(patch("/releases/"+pilot.id,{state:"paused",expected_revision:pilot.revision}),200);
   await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),403,"DOWNLOAD_DENIED");
   pilot=await json(patch("/releases/"+pilot.id,{state:"published",expected_revision:pilot.revision}),200);
   control=await json(patch("/releases/control",{enabled:true,expected_revision:control.revision}),200);
   await status(open(ordinary.challenge,other,version),404,"RELEASE_UNAVAILABLE");
-  assert.equal((await json(open(ordinary.challenge,other),201)).version,release.version);
+  const unscoped=await json(open(ordinary.challenge,other),201);
+  assert.equal(unscoped.version,release.version);
+  await recentReads(release.id,ordinary.license_id,12);
+  await status(get(unscoped.session_id,other,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
  });
 });

@@ -5,9 +5,10 @@ param(
     [Parameter(Mandatory)][string]$PrivateKey,
     [Parameter(Mandatory)][string]$Obfuscator,
     [Parameter(Mandatory)][string]$FactoryInventory,
+    [Parameter(Mandatory)][string]$FactoryClientArchive,
     [Parameter(Mandatory)][string]$EngineSetup,
     [Parameter(Mandatory)][string]$Output,
-    [string]$Version = '102.0.0',
+    [string]$Version = '102.0.3',
     [Parameter(Mandatory)][long]$SourceDateEpoch,
     [switch]$UseExistingBuild
 )
@@ -16,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $key = (Resolve-Path -LiteralPath $PrivateKey).Path
 $factory = (Resolve-Path -LiteralPath $FactoryInventory).Path
+$factoryClient = (Resolve-Path -LiteralPath $FactoryClientArchive).Path
 $engine = (Resolve-Path -LiteralPath $EngineSetup).Path
 $public = (Resolve-Path -LiteralPath $DeliveryPublicConfig).Path
 $outputRoot = [IO.Path]::GetFullPath($Output)
@@ -58,7 +60,9 @@ try {
     & node.exe "$root/release/manifest.mjs" sign-network $Version $key $stage $factory
     if ($LASTEXITCODE) {throw 'Inner launcher manifest signing failed'}
     Copy-Item -LiteralPath $engine -Destination "$stage/EngineSetup.exe"
-    $names = @($files.Keys) + @('Apology.release','EngineSetup.exe')
+    Copy-Item -LiteralPath $factoryClient -Destination "$stage/FactoryClient.zip"
+    Copy-Item -LiteralPath $factory -Destination "$stage/FactorySHA256SUMS.txt"
+    $names = @($files.Keys) + @('Apology.release','EngineSetup.exe','FactoryClient.zip','FactorySHA256SUMS.txt')
     $instant = [DateTimeOffset]::FromUnixTimeSeconds($SourceDateEpoch).UtcDateTime
     foreach ($name in $names) { (Get-Item -LiteralPath (Join-Path $stage $name)).LastWriteTimeUtc = $instant }
     $zip = Join-Path $outputRoot "Apology-$Version.zip"

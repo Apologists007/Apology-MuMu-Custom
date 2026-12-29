@@ -87,6 +87,9 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
 void download(Client& license, Session session, HANDLE part, Control& control);
 void provision_engine(const fs::path& target, const fs::path& work, Control& control, HWND owner);
 void extract(HANDLE archive, const fs::path& stage, Control& control);
+void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files);
+int install_factory_engine(const fs::path& executable);
+bool remove_factory_desktop_shortcut();
 void install(const fs::path& target, const fs::path& stage, const Release& release, Mode mode, Control& control);
 void uninstall(const fs::path& target, bool keep, Control& control);
 void preflight(const fs::path& target, Mode mode);

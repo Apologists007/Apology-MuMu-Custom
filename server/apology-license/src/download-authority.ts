@@ -100,7 +100,8 @@ async function authorize(req: Request, e: Env, d: DB, rid: string) {
   SELECT ?,r.id,s.license_id,unixepoch(),min(unixepoch()+120,s.expires_at,coalesce(a.expires_at,unixepoch()+120)),?,?
   ${liveSession}
   AND NOT EXISTS(SELECT 1 FROM download_events WHERE license_id=s.license_id AND ended_at IS NULL AND deadline>unixepoch())
-  AND (SELECT count(*) FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-60)<12
+  AND (SELECT count(*) FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-60)
+    < CASE WHEN r.pilot_license_id IS NOT NULL THEN 60 ELSE 12 END
   AND coalesce((SELECT reads FROM download_usage WHERE day=unixepoch()/86400),0)<?
   ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readDaily).first<{deadline: number}>();
  if (!event) {

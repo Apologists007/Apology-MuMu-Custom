@@ -5,6 +5,9 @@
 #include <sodium.h>
 #include <tlhelp32.h>
 #include <algorithm>
+#ifdef APOLOGY_SETUP_TESTS
+#include <limits>
+#endif
 #include <sstream>
 #include <set>
 
@@ -19,6 +22,8 @@ constexpr char engine_hash[] = "9176374325a06cc1a9d08827a5a64e395d9632636adec447
 constexpr char stock_inventory[] = "61a4eecca89202d8824cca1b9821a2ec6375a356fec2b267417706dcb59a0569";
 
 fs::path state(const fs::path& root) { return root / L".apology-setup"; }
+fs::path removal_request(const fs::path& root) { return state(root) / L"remove-request"; }
+fs::path factory_retained(const fs::path& root) { return state(root) / L"factory-retained"; }
 
 bool same(const fs::path& one, const fs::path& two) {
     return CompareStringOrdinal(one.c_str(), -1, two.c_str(), -1, TRUE) == CSTR_EQUAL;
@@ -40,9 +45,10 @@ void remove_tree(const fs::path& path)
 
 struct Scratch {
     fs::path path;
-    explicit Scratch(const fs::path& parent) {
+    explicit Scratch(const fs::path& parent, const wchar_t* recovery_name = nullptr) {
         directories(parent, true);
-        path = parent / wide(protocol::new_challenge_id());
+        path = parent / (recovery_name ? std::wstring(recovery_name) : wide(protocol::new_challenge_id()));
+        if (recovery_name) remove_tree(path);
         require(CreateDirectoryW(path.c_str(), nullptr), L"Не удалось создать временную папку установщика.");
     }
     ~Scratch() { try { remove_tree(path); } catch (...) {} }
@@ -65,6 +71,32 @@ void save(const fs::path& path, const std::string& contents)
     require(file.valid(), L"Не удалось сохранить состояние обновления.");
     write(file, contents.data(), static_cast<DWORD>(contents.size()));
     require(FlushFileBuffers(file), L"Не удалось записать состояние обновления на диск.");
+}
+
+void save_journal(const fs::path& path, const std::string& contents)
+{
+    auto staged = path;
+    staged += L".new";
+    if (plain(staged, false)) require(DeleteFileW(staged.c_str()), L"Не удалось восстановить журнал установки.");
+    save(staged, contents);
+    require(MoveFileExW(staged.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH), L"Не удалось зафиксировать журнал установки.");
+}
+
+Handle exclusive_file(const fs::path& path, const wchar_t* error)
+{
+    plain(path, false);
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    require(file.valid() && GetFileInformationByHandle(file, &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && info.nNumberOfLinks == 1, error);
+    return file;
+}
+
+Handle lock_client(const fs::path& root)
+{
+    return exclusive_file(root / L"Apology.update.lock",
+        L"Apology используется или папка защищена. Закройте приложение и проверьте права записи.");
 }
 
 void copy_checked(const fs::path& from, const fs::path& to)
@@ -143,17 +175,14 @@ void snapshot(const fs::path& root, const fs::path& destination, const std::vect
         flags.push_back(present ? '1' : '0');
         if (present) copy_checked(root / path, destination / L"previous" / path);
     }
-    save(destination / L"ready", flags);
+    save_journal(destination / L"ready", flags);
 }
 
 void transaction(const fs::path& root, const fs::path& source, const std::string& version, bool remove)
 {
     const auto pending = state(root) / L"pending";
     const auto baseline = state(root) / L"baseline";
-    const auto lock = root / L"Apology.update.lock";
-    if (GetFileAttributesW(lock.c_str()) != INVALID_FILE_ATTRIBUTES) plain(lock, false);
-    Handle gate(CreateFileW(lock.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-    require(gate.valid(), L"Apology используется или папка защищена. Закройте приложение и проверьте права записи.");
+    const auto gate = lock_client(root);
     recover(root);
     auto list = managed();
     list.push_back(".apology-setup/installed");
@@ -213,7 +242,7 @@ void verify_client(const fs::path& root, const fs::path& stage, const std::strin
             auto file = open_read(path);
             const auto bytes = protocol::integer(item.at("bytes"), owned ? 1 : 0, 4000000000LL);
             const auto digest = hash(file, true, &control);
-            require((!owned && digest == legacy_engine_hash(policy.path)) ||
+            require((!owned && (digest == legacy_engine_hash(policy.path) || digest == factory_engine_hash(policy.path))) ||
                 ((!bytes || length(file) == static_cast<Count>(bytes)) && digest == item.at("sha256")),
                 owned ? L"Файл Apology повреждён." : L"Обнаружена несовместимая версия базового движка.");
             if (held) held->push_back(std::move(file));
@@ -249,7 +278,10 @@ void one_link(const fs::path& path, const fs::path& target, bool remove)
         wchar_t current[MAX_PATH]{};
         if (FAILED(file->Load(path.c_str(), STGM_READ)) || FAILED(link->GetPath(current, MAX_PATH, nullptr, SLGP_RAWPATH)) ||
             !same(current, target / L"ApologyLauncher.exe")) return;
-        if (remove) { DeleteFileW(path.c_str()); return; }
+        if (remove) {
+            require(DeleteFileW(path.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND, L"Не удалось удалить ярлык Apology.");
+            return;
+        }
     }
     if (remove) return;
     const auto launcher = target / L"ApologyLauncher.exe";
@@ -260,7 +292,7 @@ void one_link(const fs::path& path, const fs::path& target, bool remove)
     require(SUCCEEDED(file->Save(path.c_str(), TRUE)), L"Не удалось записать ярлык Apology.");
 }
 
-void closed()
+void closed(const fs::path& root, bool system_install = false)
 {
     Handle processes(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     require(processes.valid(), L"Не удалось проверить запущенные процессы Windows.");
@@ -268,13 +300,30 @@ void closed()
     item.dwSize = sizeof(item);
     if (Process32FirstW(processes, &item)) do {
         const std::wstring name = item.szExeFile;
-        require(_wcsicmp(name.c_str(), L"Bluestacks.exe") && _wcsicmp(name.c_str(), L"HD-Player.exe") &&
-            _wcsicmp(name.c_str(), L"ApologyCapture.exe") && _wcsicmp(name.c_str(), L"ApologyLauncher.exe"),
-            L"Закройте Apology, Android и запись перед изменением установки.");
+        const bool client = !_wcsicmp(name.c_str(), L"Bluestacks.exe") || !_wcsicmp(name.c_str(), L"HD-Player.exe") ||
+            !_wcsicmp(name.c_str(), L"ApologyCapture.exe") || !_wcsicmp(name.c_str(), L"ApologyLauncher.exe");
+        if (system_install) {
+            require(!client && _wcsicmp(name.c_str(), L"MuMuPlayer.exe") && _wcsicmp(name.c_str(), L"MuMuNxDevice.exe"),
+                L"Закройте клиент Android перед установкой системных компонентов.");
+        } else if (client) {
+            const Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, item.th32ProcessID));
+            std::wstring path(32768, L'\0');
+            DWORD size = static_cast<DWORD>(path.size());
+            if (!process.valid() || !QueryFullProcessImageNameW(process, 0, path.data(), &size)) continue;
+            path.resize(size);
+            const auto parent = fs::path(path).parent_path();
+            require(!same(parent, root) && !same(parent, root / L"generic"),
+                L"Закройте Apology, Android и запись перед изменением установки.");
+        }
     } while (Process32NextW(processes, &item));
 }
 
 using FactoryFile = std::pair<fs::path, std::string>;
+
+bool factory_file_matches(const fs::path& relative, std::string_view actual, std::string_view expected)
+{
+    return actual == expected || actual == factory_engine_hash(utf8(relative.generic_wstring()));
+}
 
 std::vector<FactoryFile> factory_files(const fs::path& inventory, Control& control)
 {
@@ -297,45 +346,156 @@ std::vector<FactoryFile> factory_files(const fs::path& inventory, Control& contr
     return files;
 }
 
-void copy_factory_client(const fs::path& target, const fs::path& source, const fs::path& inventory, Control& control)
+void prepare_factory_client(const fs::path& target, const fs::path& stage, const std::string& version, Control& control)
 {
-    Scratch staging(target.parent_path());
-    const auto pending = staging.path / L"Client";
-    for (const auto& [relative, digest] : factory_files(inventory, control)) {
-        copy_checked(source / relative, pending / relative);
-        const auto copied = open_read(pending / relative);
-        require(hash(copied, true, &control) == digest, L"Файлы движка отличаются от чистого дистрибутива.");
+    const auto files = factory_files(stage / L"FactorySHA256SUMS.txt", control);
+    std::vector<std::string> paths;
+    for (const auto& [relative, digest] : files) paths.push_back(utf8(relative.generic_wstring()));
+    const auto archive = open_read(stage / L"FactoryClient.zip");
+    control.report({L"Подготавливаем файлы движка", L"Проверяем комплект движка до системной установки."});
+    extract_factory(archive, target, control, paths);
+    for (const auto& [relative, digest] : files) {
+        const auto copied = open_read(target / relative);
+        const auto actual = hash(copied, true, &control);
+        if (!factory_file_matches(relative, actual, digest))
+            throw Error{L"Файл движка отличается от чистого дистрибутива.\n" + relative.wstring()};
     }
-    require(engine_present(pending), L"Поставщик не установил необходимые компоненты движка.");
-    // Native preferences and machine-specific metadata are created by the vendor installation.
-    for (const auto optional : {L"Xantares.Native.json", L"installation.id", L"stock-android.flag"}) {
-        if (plain(source / optional, false) && !plain(pending / optional, false)) copy_checked(source / optional, pending / optional);
+    require(engine_present(target), L"В комплекте отсутствуют необходимые компоненты движка.");
+    verify_client(target, stage, version, false, control);
+    directories(state(target), true);
+    save(state(target) / L"factory-client", stock_inventory);
+    copy_checked(stage / L"FactorySHA256SUMS.txt", state(target) / L"factory-inventory");
+}
+
+void restore_factory_client(const fs::path& target, const fs::path& stage, const std::string& version, Control& control)
+{
+    require(small_file(factory_retained(target), 64) == stock_inventory, L"Повреждена запись предыдущей установки движка.");
+    Scratch restored(target.parent_path());
+    const auto client = restored.path / L"Client";
+    prepare_factory_client(client, stage, version, control);
+    const auto gate = lock_client(target);
+    const auto inventory = state(client) / L"factory-inventory";
+    for (const auto& file : factory_files(inventory, control)) {
+        const auto& relative = file.first;
+        const auto destination = target / relative;
+        directories(destination.parent_path(), false);
+        if (!plain(destination, false)) change_file(destination, client / relative, restored.path / L"swap");
     }
-    directories(state(pending), true);
-    save(state(pending) / L"factory-client", stock_inventory);
-    require(MoveFileExW(pending.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH), L"Не удалось разместить движок в выбранной папке.");
+    for (const auto name : {L"factory-inventory", L"factory-client"}) {
+        if (!plain(state(target) / name, false))
+            change_file(state(target) / name, state(client) / name, restored.path / L"swap");
+    }
+}
+
+fs::path stock_client() { return known(FOLDERID_ProgramData) / L"XANTARES" / L"Client"; }
+
+bool managed_factory(const fs::path& target)
+{
+    const auto receipt = state(target) / L"factory-client";
+    return plain(receipt, false) && small_file(receipt, 64) == stock_inventory;
+}
+
+bool engine_driver_registered()
+{
+    const std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, decltype(&CloseServiceHandle)>
+        manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle);
+    require(manager != nullptr, L"Не удалось проверить драйвер Android.");
+    const std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, decltype(&CloseServiceHandle)>
+        driver(OpenServiceW(manager.get(), L"MuMuNxSup", SERVICE_QUERY_STATUS), CloseServiceHandle);
+    if (!driver && GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST) return false;
+    SERVICE_STATUS status{};
+    require(driver && QueryServiceStatus(driver.get(), &status), L"Не удалось проверить драйвер Android.");
+    return (status.dwServiceType & SERVICE_KERNEL_DRIVER) != 0;
+}
+
+void repair_factory_client(const fs::path& target, const fs::path& stage, const std::string& version, Control& control)
+{
+    if (!managed_factory(target)) return;
+    require(plain(stage / L"FactoryClient.zip", false) && plain(stage / L"FactorySHA256SUMS.txt", false),
+        L"В этом выпуске нет комплекта для ремонта движка. Выберите «Обновить».");
+    Scratch scratch(target.parent_path());
+    const auto verified = scratch.path / L"Client";
+    prepare_factory_client(verified, stage, version, control);
+    const auto gate = lock_client(target);
+    recover(target);
+    const auto& owned = managed();
+    for (const auto& item : release_files) {
+        if (std::find(owned.begin(), owned.end(), item.path) != owned.end()) continue;
+        const auto path = target / item.wide_path;
+        directories(path.parent_path(), false);
+        bool matches = false;
+        if (plain(path, false)) {
+            const auto current = open_read(path);
+            const auto original = open_read(verified / item.wide_path);
+            matches = hash(current, true, &control) == hash(original, true, &control);
+        }
+        if (!matches) change_file(path, verified / item.wide_path, scratch.path / L"swap");
+    }
+}
+
+bool remove_stock_link(const fs::path& path, const fs::path& engine)
+{
+    if (!plain(path, false)) return true;
+    IShellLinkW* raw = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&raw)))) return false;
+    const auto release_link = [](IShellLinkW* value) { value->Release(); };
+    const std::unique_ptr<IShellLinkW, decltype(release_link)> link(raw, release_link);
+    IPersistFile* object = nullptr;
+    if (FAILED(link->QueryInterface(IID_PPV_ARGS(&object)))) return false;
+    const auto release_file = [](IPersistFile* value) { value->Release(); };
+    const std::unique_ptr<IPersistFile, decltype(release_file)> file(object, release_file);
+    wchar_t target[MAX_PATH]{}, args[2]{};
+    if (FAILED(file->Load(path.c_str(), STGM_READ)) ||
+        FAILED(link->GetPath(target, MAX_PATH, nullptr, SLGP_RAWPATH)) ||
+        FAILED(link->GetArguments(args, 2)) || *args || !same(target, engine)) return true;
+    if (!DeleteFileW(path.c_str())) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, path.c_str(), nullptr);
+    return true;
+}
+
+DWORD run_elevated(const std::wstring& args, HWND owner)
+{
+    const auto executable = self();
+    std::vector<Handle> held;
+    pin_directories(executable.parent_path(), held);
+    const auto verified = open_read(executable);
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    info.hwnd = owner; info.lpVerb = L"runas"; info.lpFile = executable.c_str();
+    const auto system = known(FOLDERID_System);
+    info.lpParameters = args.c_str(); info.lpDirectory = system.c_str(); info.nShow = SW_HIDE;
+    require(ShellExecuteExW(&info) && info.hProcess, L"Действие отменено или Windows отказала в повышении прав.");
+    const Handle process(info.hProcess);
+    require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с системной установкой.");
+    DWORD code = 1;
+    GetExitCodeProcess(process, &code);
+    return code;
 }
 
 void remove_factory_client(const fs::path& root, bool keep, Control& control)
 {
+    if (!managed_factory(root)) return;
     const auto receipt = state(root) / L"factory-client";
-    if (!plain(receipt, false) || small_file(receipt, 64) != stock_inventory) return;
-    const auto inventory = known(FOLDERID_ProgramFiles) / L"XANTARES" / L"SHA256SUMS.txt";
-    if (!plain(inventory, false)) return;
+    if (!plain(factory_retained(root), false)) save_journal(factory_retained(root), stock_inventory);
+    const auto local = state(root) / L"factory-inventory";
+    const auto inventory = plain(local, false) ? local : known(FOLDERID_ProgramFiles) / L"XANTARES" / L"SHA256SUMS.txt";
+    require(plain(inventory, false), L"Не найден перечень для безопасного удаления файлов движка.");
     const auto files = factory_files(inventory, control);
     for (const auto& [relative, digest] : files) {
         const auto path = root / relative;
         directories(path.parent_path(), false);
         if (!plain(path, false)) continue;
         bool matches;
-        { const auto file = open_read(path); matches = hash(file, true, &control) == digest; }
+        { const auto file = open_read(path); matches = factory_file_matches(relative, hash(file, true, &control), digest); }
         if (matches) require(DeleteFileW(path.c_str()), L"Не удалось удалить файл движка из выбранной папки.");
     }
     if (!keep) for (const auto* name : {L"Xantares.Native.json", L"installation.id", L"stock-android.flag", L"ReShade.ini", L"ReShadePreset.ini"}) {
         const auto file = root / name;
         if (plain(file, false)) require(DeleteFileW(file.c_str()), L"Не удалось удалить настройки клиента.");
     }
-    DeleteFileW(receipt.c_str());
+    require(DeleteFileW(receipt.c_str()), L"Не удалось завершить удаление файлов движка.");
+    if (plain(local, false)) DeleteFileW(local.c_str());
 }
 }
 
@@ -361,7 +521,8 @@ void preflight(const fs::path& target, Mode mode)
     }
     directories(target, false);
     if (mode == Mode::remove) {
-        require(!installed_version(target).empty(), L"В этой папке нет установки, которой управляет ApologySetup.");
+        require(!installed_version(target).empty() || plain(removal_request(target), false),
+            L"В этой папке нет установки, которой управляет ApologySetup.");
     } else {
         OSVERSIONINFOW os{};
         os.dwOSVersionInfoSize = sizeof(os);
@@ -375,49 +536,91 @@ void preflight(const fs::path& target, Mode mode)
         memory.dwLength = sizeof(memory);
         require(GlobalMemoryStatusEx(&memory) && memory.ullTotalPhys >= 3900ULL * 1024 * 1024 &&
             machine.dwNumberOfProcessors >= 2, L"Требуется двухъядерный процессор и не менее 4 ГБ оперативной памяти.");
-        if (!delivery_test && !engine_present(target)) {
+        require(!plain(removal_request(target), false), L"Сначала завершите удаление Apology.");
+        if (!delivery_test && !engine_present(target) &&
+            !((mode == Mode::repair || mode == Mode::update) && managed_factory(target))) {
             require(IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED),
                 L"Включите аппаратную виртуализацию в UEFI, чтобы установить Android-движок.");
-            require(!plain(target, true) || fs::is_empty(target), L"Для новой установки выберите пустую папку.");
+            require(!plain(target, true) || fs::is_empty(target) || plain(factory_retained(target), false),
+                L"Для новой установки выберите пустую папку.");
         }
         space(target, delivery_test ? 32 * 1024 * 1024 : (engine_present(target) ? 1ULL : 10ULL) * 1024 * 1024 * 1024);
     }
-    if (!delivery_test) closed();
+    if (!delivery_test) {
+        closed(target);
+        auto parent = plain(target, true) ? target : target.parent_path();
+        while (!plain(parent, true)) parent = parent.parent_path();
+        const auto probe = parent / wide(protocol::new_challenge_id());
+        const Handle writable(CreateFileW(probe.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
+        require(writable.valid(), L"Нет прав записи в выбранную папку. Выберите доступную папку Apology.");
+    }
+}
+
+bool remove_factory_desktop_shortcut()
+{
+    const auto engine = stock_client() / L"Bluestacks.exe";
+    const auto desktop = remove_stock_link(known(FOLDERID_PublicDesktop) / L"XANTARES.lnk", engine);
+    const auto start = remove_stock_link(known(FOLDERID_CommonPrograms) / L"XANTARES" / L"XANTARES.lnk", engine);
+    return desktop && start;
+}
+
+int install_factory_engine(const fs::path& executable)
+{
+    std::vector<Handle> held;
+    pin_directories(executable.parent_path(), held);
+    const auto verified = open_read(executable);
+    require(hash(verified, true) == engine_hash, L"Установщик движка отличается от утверждённого файла.");
+    auto args = quoted(executable) + L" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=russian"
+        L" /RESTARTEXITCODE=3010 /NOICONS /NOCLOSEAPPLICATIONS";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    const auto system = known(FOLDERID_System);
+    require(CreateProcessW(executable.c_str(), args.data(), nullptr, nullptr, FALSE, 0, nullptr, system.c_str(), &si, &pi),
+        L"Не удалось запустить установщик движка.");
+    const Handle process(pi.hProcess), thread(pi.hThread);
+    require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с установщиком движка.");
+    DWORD code = 1;
+    GetExitCodeProcess(process, &code);
+    return static_cast<int>(code);
 }
 
 void provision_engine(const fs::path& target, const fs::path& stage, Control& control, HWND owner)
 {
-    if (engine_present(target)) return;
-    const auto stock = known(FOLDERID_ProgramData) / L"XANTARES" / L"Client";
+    const auto stock = stock_client();
     const auto program = known(FOLDERID_ProgramFiles) / L"XANTARES";
-    const auto executable = stage / L"EngineSetup.exe";
-    if (!plain(stock, true)) {
-        std::vector<Handle> held;
-        pin_directories(stage, held);
-        const auto verified = open_read(executable);
-        require(hash(verified, true, &control) == engine_hash, L"Подпись выпуска не соответствует утверждённому установщику движка.");
-        control.checkpoint();
-        control.report({L"Устанавливаем движок", L"Windows может запросить права для драйвера и системных компонентов.", 0, 0, 0, false, false});
-        const auto log = stage / L"engine.log";
-        const auto args = L"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LANG=russian /RESTARTEXITCODE=3010 /NOICONS /NOCLOSEAPPLICATIONS /LOG=" + quoted(log);
-        SHELLEXECUTEINFOW info{};
-        info.cbSize = sizeof(info);
-        info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-        info.hwnd = owner; info.lpVerb = L"runas"; info.lpFile = executable.c_str();
-        const auto system = known(FOLDERID_System);
-        info.lpParameters = args.c_str(); info.lpDirectory = system.c_str(); info.nShow = SW_SHOWNORMAL;
-        require(ShellExecuteExW(&info) && info.hProcess, L"Установка движка отменена или Windows отказала в повышении прав.");
-        const Handle process(info.hProcess);
-        require(WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0, L"Потеряна связь с установщиком движка.");
-        DWORD code = 1;
-        GetExitCodeProcess(process, &code);
-        if (code == 3010) throw Error{L"Движок установлен. Перезагрузите Windows и снова откройте ApologySetup."};
-        if (code) throw Error{L"Не удалось установить движок XANTARES. Код Windows " + std::to_wstring(code) + L"."};
+    const bool own_engine = managed_factory(target);
+    if (!own_engine) return;
+    const auto marker = state(target) / L"system-setup-started";
+    const auto engine = stock / L"Bluestacks.exe";
+    const auto inventory = program / L"SHA256SUMS.txt";
+    const bool has_engine = plain(engine, false), has_inventory = plain(inventory, false);
+    require(!has_inventory || hash(open_read(inventory), true, &control) == stock_inventory,
+        L"Обнаружена другая версия системного движка XANTARES.");
+    if (has_engine) {
+        const auto digest = hash(open_read(engine), true, &control);
+        require(digest == legacy_engine_hash("Bluestacks.exe") || digest == factory_engine_hash("Bluestacks.exe"),
+            L"Обнаружена другая версия системного клиента XANTARES.");
     }
-    if (same(target, stock)) return;
-    if (plain(target, true)) require(RemoveDirectoryW(target.c_str()), L"Для установки движка нужна пустая папка.");
-    control.report({L"Подготавливаем файлы движка", L"Проверяем штатные компоненты для выбранной папки."});
-    copy_factory_client(target, stock, program / L"SHA256SUMS.txt", control);
+    if (!has_engine || !has_inventory || !engine_driver_registered()) {
+        closed(target, true);
+        if (!plain(marker, false)) save_journal(marker, "1");
+        control.report({L"Устанавливаем системные компоненты", L"Windows может запросить права для драйвера.", 0, 0, 0, false, false});
+        const auto code = run_elevated(L"--install-factory-engine " + quoted(stage / L"EngineSetup.exe"), owner);
+        if (code == 3010) throw Error{L"Перезагрузите Windows и снова откройте ApologySetup, чтобы завершить установку."};
+        if (code) throw Error{L"Не удалось установить движок XANTARES. Код Windows " + std::to_wstring(code) + L"."};
+        require(engine_driver_registered(), L"Установщик движка не зарегистрировал драйвер Android.");
+    }
+    if (plain(marker, false)) {
+        if (!remove_factory_desktop_shortcut())
+            require(run_elevated(L"--remove-stock-shortcuts", owner) == 0, L"Не удалось убрать штатный ярлык XANTARES.");
+        require(DeleteFileW(marker.c_str()), L"Не удалось завершить запись системной установки.");
+    }
+    for (const auto name : {L"Xantares.Native.json", L"installation.id"}) {
+        if (!plain(target / name, false) && plain(stock / name, false))
+            copy_checked(stock / name, target / name);
+    }
 }
 
 void install(const fs::path& target, const fs::path& stage, const Release& release, Mode mode, Control& control)
@@ -434,7 +637,7 @@ void install(const fs::path& target, const fs::path& stage, const Release& relea
     verify_client(target, stage, release.version, true, control, &held);
     verify_client(target, stage, release.version, false, control, &held);
     control.checkpoint();
-    closed();
+    closed(target);
     control.report({L"Устанавливаем Apology", L"Сохраняем предыдущий выпуск и заменяем проверенные файлы.", 0, 0, 0, false, false});
     transaction(target, stage, release.version, false);
 }
@@ -442,8 +645,14 @@ void install(const fs::path& target, const fs::path& stage, const Release& relea
 void uninstall(const fs::path& target, bool keep, Control& control)
 {
     control.report({L"Удаляем Apology", L"Возвращаем прежние файлы и удаляем ярлыки.", 0, 0, 0, false, false});
-    transaction(target, {}, {}, true);
-    unregister_installation(target);
+    const auto request = removal_request(target);
+    if (plain(request, false)) {
+        const auto decision = small_file(request, 1);
+        require(decision == "0" || decision == "1", L"Повреждён журнал удаления Apology.");
+        keep = decision == "1";
+    } else save_journal(request, keep ? "1" : "0");
+    if (!installed_version(target).empty() || plain(state(target) / L"pending" / L"ready", false))
+        transaction(target, {}, {}, true);
     remove_factory_client(target, keep, control);
     if (!keep) {
         const auto user = known(FOLDERID_LocalAppData) / L"Apology";
@@ -452,12 +661,22 @@ void uninstall(const fs::path& target, bool keep, Control& control)
             if (plain(user / file, false)) require(DeleteFileW((user / file).c_str()), L"Не удалось удалить пользовательские настройки.");
         }
     }
+    unregister_installation(target);
+    require(DeleteFileW(request.c_str()), L"Не удалось завершить удаление Apology.");
 }
 
 void register_installation(const fs::path& target, const std::string& version)
 {
     const auto maint = state(target) / L"ApologySetup.exe";
     if (!plain(maint, false)) copy_checked(self(), maint);
+    else if (!same(self(), maint)) {
+        bool current;
+        { const auto installed = open_read(maint), running = open_read(self()); current = hash(installed, true) == hash(running, true); }
+        if (!current) {
+            Scratch temporary(state(target));
+            change_file(maint, self(), temporary.path / L"swap");
+        }
+    }
     one_link(known(FOLDERID_Programs) / L"Apology.lnk", target, false);
     one_link(known(FOLDERID_Desktop) / L"Apology.lnk", target, false);
     HKEY raw = nullptr;
@@ -475,10 +694,13 @@ void register_installation(const fs::path& target, const std::string& version)
 
 void unregister_installation(const fs::path& target)
 {
-    if (same(from_reg(L"InstallLocation"), target)) RegDeleteTreeW(HKEY_CURRENT_USER, app_key);
     if (!plain(target / L"ApologyLauncher.exe", false)) {
         one_link(known(FOLDERID_Programs) / L"Apology.lnk", target, true);
         one_link(known(FOLDERID_Desktop) / L"Apology.lnk", target, true);
+    }
+    if (same(from_reg(L"InstallLocation"), target)) {
+        const auto status = RegDeleteTreeW(HKEY_CURRENT_USER, app_key);
+        require(status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND, L"Не удалось удалить регистрацию Apology.");
     }
 }
 
@@ -499,8 +721,15 @@ void launch(const fs::path& target)
 
 void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner)
 {
+    const auto cache = known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache";
+    directories(cache, true);
+    const auto wizard = exclusive_file(cache / L"operation.lock", L"Другой мастер Apology уже выполняет операцию.");
     preflight(target, mode);
     control.checkpoint();
+    if (plain(state(target) / L"pending", true)) {
+        const auto gate = lock_client(target);
+        recover(target);
+    }
     if (mode == Mode::remove) { uninstall(target, keep, control); return; }
     auto license = license_client();
     const auto installed = installed_version(target);
@@ -508,22 +737,54 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         session = authorize(license, std::nullopt, control, installed);
     if (!session) session = authorize(license, std::nullopt, control);
     if (!installed.empty()) require(version_numbers(session->release.version) >= version_numbers(installed), L"Сервер предлагает более ранний выпуск.");
-    Scratch workdir(known(FOLDERID_LocalAppData) / L"Apology" / L"SetupCache");
-    space(workdir.path, session->release.size + 32 * 1024 * 1024);
-    const auto archive = workdir.path / L"download.part";
-    Handle file(CreateFileW(archive.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
-    require(file.valid(), L"Не удалось создать временный файл загрузки.");
-    download(license, *session, file, control);
-    control.checkpoint();
-    control.report({L"Распаковываем выпуск", L"Создаём файлы в изолированной временной папке."});
+    const auto archive = cache / (L"release-" + wide(session->release.digest) + L".part");
+    for (const auto& item : fs::directory_iterator(cache)) {
+        const auto name = item.path().filename().wstring();
+        if (name.size() == 56 && name.compare(0, 8, L"release-") == 0 && item.path().extension() == L".part" &&
+            !same(item.path(), archive) && plain(item.path(), false))
+            require(DeleteFileW(item.path().c_str()), L"Не удалось удалить частичную загрузку предыдущего выпуска.");
+    }
+    Scratch workdir(cache, L"release-work");
     const auto stage = workdir.path / L"stage";
-    extract(file, stage, control);
-    if (delivery_test) return;
+    {
+        const auto file = exclusive_file(archive, L"Не удалось открыть файл загрузки.");
+        const auto written = length(file);
+        const auto missing = written <= session->release.size ? session->release.size - written : session->release.size;
+        space(cache, missing + session->release.size + 64 * 1024 * 1024);
+        download(license, *session, file, control);
+        control.checkpoint();
+        control.report({L"Распаковываем выпуск", L"Создаём файлы в изолированной временной папке."});
+        extract(file, stage, control);
+    }
+    if (delivery_test) {
+        DeleteFileW(archive.c_str());
+        return;
+    }
     verify_client(target, stage, session->release.version, true, control);
     confirm_license(license, control);
+    if (mode == Mode::repair) repair_factory_client(target, stage, session->release.version, control);
+    else if (mode == Mode::update && managed_factory(target)) {
+        try { verify_client(target, stage, session->release.version, false, control); }
+        catch (const Error&) { repair_factory_client(target, stage, session->release.version, control); }
+    }
+    const auto previous_factory = factory_retained(target);
+    if (plain(previous_factory, false)) {
+        restore_factory_client(target, stage, session->release.version, control);
+        install(target, stage, session->release, mode, control);
+    } else if (engine_present(target)) install(target, stage, session->release, mode, control);
+    else {
+        Scratch pending(target.parent_path());
+        const auto client = pending.path / L"Client";
+        prepare_factory_client(client, stage, session->release.version, control);
+        install(client, stage, session->release, mode, control);
+        if (plain(target, true)) require(RemoveDirectoryW(target.c_str()), L"Для установки движка нужна пустая папка.");
+        require(MoveFileExW(client.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH), L"Не удалось разместить Apology в выбранной папке.");
+    }
     provision_engine(target, stage, control, owner);
-    install(target, stage, session->release, mode, control);
     register_installation(target, session->release.version);
+    if (plain(previous_factory, false))
+        require(DeleteFileW(previous_factory.c_str()), L"Не удалось завершить запись повторной установки.");
+    DeleteFileW(archive.c_str());
 }
 
 #ifdef APOLOGY_SETUP_TESTS
@@ -545,6 +806,32 @@ void audit_zip(const fs::path& sandbox, const fs::path& manifest, const fs::path
         verify_client({}, scratch.path, release.version, true, control);
         const auto engine = open_read(scratch.path / L"EngineSetup.exe");
         require(hash(engine, true, &control) == engine_hash, L"Audit: unexpected factory engine");
+        if (plain(scratch.path / L"FactoryClient.zip", false)) {
+            const auto client = scratch.path / L"VerifiedClient";
+            prepare_factory_client(client, scratch.path, release.version, control);
+            require(DeleteFileW((client / L"HD-Player.exe").c_str()), L"Engine repair fixture failed");
+            repair_factory_client(client, scratch.path, release.version, control);
+            verify_client(client, scratch.path, release.version, false, control);
+            transaction(client, scratch.path, release.version, false);
+            {
+                const auto held = open_read(client / L"Bluestacks.exe");
+                bool blocked = false;
+                try { uninstall(client, true, control); }
+                catch (const Error&) { blocked = true; }
+                require(blocked && installed_version(client).empty() && plain(removal_request(client), false),
+                    L"Uninstall did not retain its retry marker");
+            }
+            uninstall(client, true, control);
+            require(!plain(removal_request(client), false) && !plain(client / L"Bluestacks.exe", false),
+                L"Uninstall did not complete on retry");
+            save(client / L"installation.id", "retained local identifier");
+            restore_factory_client(client, scratch.path, release.version, control);
+            verify_client(client, scratch.path, release.version, false, control);
+            transaction(client, scratch.path, release.version, false);
+            require(installed_version(client) == release.version &&
+                small_file(client / L"installation.id", 64) == "retained local identifier",
+                L"Reinstallation after removal did not preserve local data");
+        }
     }
 }
 
@@ -577,8 +864,32 @@ void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path
     directories(root, true);
     save(root / L"presets.ini", "custom sensitivity");
     save(root / L"userdata.vdi", "Android data");
+    bool insufficient_space = false;
+    try { space(root, (std::numeric_limits<Count>::max)()); }
+    catch (const Error&) { insufficient_space = true; }
+    require(insufficient_space, L"Disk space preflight accepted an allocation larger than the volume");
     transaction(root, v1, "102.0.0", false);
     require(installed_version(root) == "102.0.0", L"Fresh install failed");
+    {
+        const auto gate = lock_client(root);
+        bool concurrent = false;
+        try { lock_client(root); }
+        catch (const Error&) { concurrent = true; }
+        require(concurrent, L"Concurrent transaction acquired the client lock");
+        auto list = managed();
+        list.push_back(".apology-setup/installed");
+        const auto pending = state(root) / L"pending";
+        snapshot(root, pending, list);
+        change_file(root / L"ApologyLauncher.exe", v2 / L"ApologyLauncher.exe", pending / L"swap");
+        recover(root);
+        require(small_file(root / L"ApologyLauncher.exe", 100) == "first" && !plain(pending, true),
+            L"Recovery after interruption before commit failed");
+        directories(pending, true);
+        save(pending / L"ready.new", "interrupted write");
+        recover(root);
+        require(installed_version(root) == "102.0.0" && !plain(pending, true),
+            L"Incomplete journal was treated as committed");
+    }
     {
         const auto busy = open_read(root / L"ApologyLauncher.exe");
         bool failed = false;
@@ -592,6 +903,12 @@ void offline_tests(const fs::path& sandbox, const fs::path& good, const fs::path
     require(DeleteFileW((root / L"generic" / L"ApologyPlugin.dll").c_str()) != 0, L"Repair fixture failed");
     transaction(root, v2, "102.0.1", false);
     require(small_file(root / L"generic" / L"ApologyPlugin.dll", 100) == "second", L"Repair failed");
+    const auto shortcut = test.path / L"XANTARES.lnk";
+    one_link(shortcut, root, false);
+    require(remove_stock_link(shortcut, root / L"Bluestacks.exe") && plain(shortcut, false),
+        L"Shortcut pointing to another executable was removed");
+    require(remove_stock_link(shortcut, root / L"ApologyLauncher.exe") && !plain(shortcut, false),
+        L"Recognized shortcut was not removed");
     transaction(root, {}, {}, true);
     require(installed_version(root).empty() && !plain(root / L"ApologyLauncher.exe", false), L"Removal failed");
     require(small_file(root / L"presets.ini", 100) == "custom sensitivity" &&

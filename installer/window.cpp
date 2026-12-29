@@ -382,7 +382,7 @@ struct Window {
                 if (activation) {
                     auto client = license_client();
                     session = authorize(client, std::move(supplied), control);
-                } else work(target, action, std::move(session), retain, control, window);
+                } else work(target, action, std::exchange(session, std::nullopt), retain, control, window);
             } catch (const Cancelled&) { message = L"Операция отменена."; }
             catch (const Error& problem) { message = problem.text; }
             catch (const std::exception&) { message = L"Не удалось завершить операцию. Проверьте доступ к папке и свободное место."; }
@@ -418,7 +418,6 @@ struct Window {
             } else if (page == Page::folder) {
                 target = fs::path(control_text(folder)).lexically_normal();
                 while (target.has_relative_path() && !target.has_filename()) target = target.parent_path();
-                if (!session && action != Mode::remove) { page = Page::license; controls(); return; }
                 start(false);
             } else if (page == Page::done) {
                 if (action != Mode::remove && !delivery_test) launch(target);
@@ -479,7 +478,7 @@ LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
         view->busy = false;
         view->error = *message_text;
         view->page = view->checking ? (view->error.empty() ? Page::folder : Page::license) :
-            (view->error.empty() ? Page::done : view->forced_remove ? Page::folder : Page::license);
+            (view->error.empty() ? Page::done : Page::folder);
         view->controls();
         SetFocus(view->page == Page::license ? view->key : view->primary);
         return 0;
@@ -517,10 +516,27 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         Window view;
         int count = 0;
         const auto args = CommandLineToArgvW(GetCommandLineW(), &count);
+        if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
+            try { result = install_factory_engine(args[2]); }
+            catch (const std::exception&) { result = 1; }
+            catch (const Error&) { result = 1; }
+            LocalFree(args);
+            Gdiplus::GdiplusShutdown(graphics);
+            if (SUCCEEDED(com)) CoUninitialize();
+            return result;
+        }
+        if (args && count == 2 && std::wstring_view(args[1]) == L"--remove-stock-shortcuts") {
+            try { result = remove_factory_desktop_shortcut() ? 0 : 1; }
+            catch (const Error&) { result = 1; }
+            LocalFree(args);
+            Gdiplus::GdiplusShutdown(graphics);
+            if (SUCCEEDED(com)) CoUninitialize();
+            return result;
+        }
 #ifdef APOLOGY_SETUP_TESTS
         if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-transfer") {
             try {
-                Handle part(CreateFileW(args[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+                Handle part(CreateFileW(args[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
                 require(part.valid(), L"Unable to create test part file");
                 offline_transfer(part, std::stoull(args[3]), utf8(args[4]), args[5]);
                 result = 0;
