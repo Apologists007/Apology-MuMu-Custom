@@ -178,7 +178,7 @@ std::vector<unsigned> version_numbers(const std::string& value)
 const std::vector<std::string>& managed()
 {
     static const std::vector<std::string> paths = {"generic/ApologyPlugin.dll", "generic/ApologyCapture.exe",
-        "ApologyVulkan/ReShade64.dll", "ApologyVulkan/ReShade64.json", "ApologyLauncher.exe", "Apology.release"};
+        "ApologyVulkan/ReShade64.dll", "ApologyVulkan/ReShade64.json", "ApologyLauncher.exe", "Apology.release", "ApologyUpdater.exe"};
     return paths;
 }
 }

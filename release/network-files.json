@@ -10,6 +10,7 @@
     "Qt6Widgets.dll",
     "platforms/qwindows.dll",
     "ApologyVulkan/ReShade64.dll",
-    "ApologyVulkan/ReShade64.json"
+    "ApologyVulkan/ReShade64.json",
+    "ApologyUpdater.exe"
   ]
 }

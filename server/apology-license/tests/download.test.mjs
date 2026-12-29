@@ -186,11 +186,11 @@ test("private R2 delivery through named Service Binding", async t => {
   await status(open(ordinary.challenge,other),503,"DOWNLOADS_DISABLED");
   const scoped=await json(open(allowed.challenge,pilotDevice),201);
   assert.equal(scoped.version,version);
-  const recentReads=(releaseId,licenseId,count)=>database.prepare(`
+  const recentReads=(releaseId,licenseId,count,bytes=10,age=0)=>database.prepare(`
    WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequence WHERE n<?)
    INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes,ended_at,outcome)
-   SELECT lower(hex(randomblob(16))),?,?,unixepoch(),unixepoch()+120,0,10,unixepoch(),'served' FROM sequence
-  `).bind(count,releaseId,licenseId).run();
+   SELECT lower(hex(randomblob(16))),?,?,unixepoch()-?,unixepoch()+120,0,?,unixepoch(),'served' FROM sequence
+  `).bind(count,releaseId,licenseId,age,bytes).run();
   await recentReads(pilot.id,pilotLicense.license.id,59);
   const bytes=await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),206);
   assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),file.subarray(0,10));
@@ -209,8 +209,36 @@ test("private R2 delivery through named Service Binding", async t => {
   const restricted=await exchange(undefined,restrictedDevice,restrictedLicense);
   assert.equal(restricted.decision,"allow");
   await status(open(restricted.challenge,restrictedDevice),403,"ONLINE_ACTIVATION_REQUIRED");
-  await recentReads(release.id,ordinary.license_id,12);
-  await status(get(unscoped.session_id,other,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
+  const largeChunk=32*1024*1024;
+  await recentReads(release.id,ordinary.license_id,44,largeChunk,180);
+  await recentReads(release.id,ordinary.license_id,3,largeChunk,301);
+  await recentReads(release.id,ordinary.license_id,1,1_500_000_000-44*largeChunk-10,120);
+  const last=await status(get(unscoped.session_id,other,"bytes=0-9"),206);
+  assert.deepEqual(Buffer.from(await last.arrayBuffer()),file.subarray(0,10));
+  await status(get(unscoped.session_id,other,"bytes=0-0"),429,"DOWNLOAD_LIMIT");
+ });
+
+ await t.test("OTA is selected by source version and stays separate from full packages", async () => {
+  const version = "1.2.5-ota.1.2.3";
+  const token = jws(keys.privateKey, kid, "apology-release-v1", {...payload, version});
+  let ota = await json(register(token), 201);
+  const object = await bucket.put("releases/"+version+"/"+ota.sha256+".zip", file, {storageClass:"Standard"});
+  ota = await json(patch("/releases/"+ota.id+"/seal", {etag:object.etag,expected_revision:ota.revision}), 200);
+  ota = await json(patch("/releases/"+ota.id, {state:"published",expected_revision:ota.revision}), 200);
+  // Ensure the OTA package sorts ahead of the full package by publication time.
+  await database.prepare("UPDATE releases SET published_at=unixepoch()+1 WHERE id=?").bind(ota.id).run();
+  const updateDevice = ec();
+  const updateLicense = await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
+  const active = await exchange(undefined, updateDevice, updateLicense);
+  await status(open(active.challenge, other, "1.2.3-ota"), 403, "INVALID_PROOF");
+  await status(open(active.challenge, updateDevice, "1.2.4-ota"), 404, "RELEASE_UNAVAILABLE");
+  const update = await json(open(active.challenge, updateDevice, "1.2.3-ota"), 201);
+  assert.equal(update.version, version);
+  assert.equal(update.manifest, token);
+  const resumed = await exchange(active.activation_id, updateDevice);
+  assert.equal((await json(open(resumed.challenge, updateDevice, version),201)).version, version);
+  const installer = await exchange(active.activation_id, updateDevice);
+  assert.equal((await json(open(installer.challenge, updateDevice),201)).version, release.version);
  });
 });
 

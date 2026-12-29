@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { bytes, db, errorResponse, exact, fail, first, id, now, q, readBody, response, time, unb64, uuid, type DB, type Env } from "./common";
 import { importDevice, splitJws } from "./crypto";
-import { chunkCap, objectKey, readDaily, releaseVersion, sessionDaily, type Release } from "./release-common";
+import { chunkCap, objectKey, readDaily, readWindowBytes, readWindowRequests, readWindowSeconds, releaseVersion, sessionDaily, type Release } from "./release-common";
 
 type Online = {
  device_key: string; decision: string; license_id: string; activation_id: string;
@@ -32,9 +32,12 @@ async function openSession(req: Request, e: Env, d: DB, rid: string) {
  const decision = splitJws(online.decision).payload as {decision: string; offline_until: number};
  if (decision.decision !== "allow" || decision.offline_until <= now()) return onlineRequired();
  const control = await first<{enabled: number}>(d, "SELECT enabled FROM release_control WHERE id=1");
+ const base = version && /^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}-ota$/.test(version) ? version.slice(0, -4) : null;
  const release = await first<Release>(d, `SELECT r.* FROM releases r JOIN release_control k ON k.id=1
-  WHERE r.state='published' AND ${releaseAccess("?")} AND (? IS NULL OR r.version=?)
-  ORDER BY r.published_at DESC,r.id DESC LIMIT 1`, online.license_id, version, version);
+  WHERE r.state='published' AND ${releaseAccess("?")} AND
+    ((? IS NULL AND instr(r.version,'-ota.')=0) OR r.version=? OR
+     (? IS NOT NULL AND r.version GLOB ('[0-9]*-ota.' || ?)))
+  ORDER BY r.published_at DESC,r.id DESC LIMIT 1`, online.license_id, version, version, base, base);
  if (!release && !control?.enabled) return disabled();
  await prove(online.device_key, o.proof, ["APOLOGY-DOWNLOAD-SESSION-V1", e.AUD, challenge, version ?? "-"]);
  if (!release) return notFound();
@@ -100,10 +103,10 @@ async function authorize(req: Request, e: Env, d: DB, rid: string) {
   SELECT ?,r.id,s.license_id,unixepoch(),min(unixepoch()+120,s.expires_at,coalesce(a.expires_at,unixepoch()+120)),?,?
   ${liveSession}
   AND NOT EXISTS(SELECT 1 FROM download_events WHERE license_id=s.license_id AND ended_at IS NULL AND deadline>unixepoch())
-  AND (SELECT count(*) FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-60)
-    < CASE WHEN r.pilot_license_id IS NOT NULL THEN 60 ELSE 12 END
+  AND (SELECT count(*)<? AND coalesce(sum(bytes),0)+?<=?
+    FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-?)
   AND coalesce((SELECT reads FROM download_usage WHERE day=unixepoch()/86400),0)<?
-  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readDaily).first<{deadline: number}>();
+  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readWindowRequests, length, readWindowBytes, readWindowSeconds, readDaily).first<{deadline: number}>();
  if (!event) {
   if (await first(d, "SELECT id FROM download_events WHERE id=?", requestId)) return replay();
   if (!await first(d, `SELECT s.id ${liveSession}`, sid)) return denied();

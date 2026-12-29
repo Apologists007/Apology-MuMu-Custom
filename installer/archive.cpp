@@ -171,10 +171,21 @@ void extract_entries(HANDLE archive, const fs::path& stage, Control& control,
 
 void extract(HANDLE archive, const fs::path& stage, Control& control)
 {
-    const auto required = delivery_test ? std::vector<std::string>{"README.txt", "payload.bin"} : managed();
+    auto required = delivery_test ? std::vector<std::string>{"README.txt", "payload.bin"} : managed();
     auto allowed = required;
-    if (!delivery_test) allowed.insert(allowed.end(), {"EngineSetup.exe", "FactoryClient.zip", "FactorySHA256SUMS.txt"});
+    if (!delivery_test) {
+        required.pop_back(); // Updater is optional in older full packages.
+        allowed.insert(allowed.end(), {"EngineSetup.exe", "FactoryClient.zip", "FactorySHA256SUMS.txt"});
+    }
     extract_entries(archive, stage, control, table(archive, required, allowed));
+}
+
+void extract_update(HANDLE archive, const fs::path& stage, Control& control)
+{
+    const auto& files = managed();
+    std::vector<std::string> allowed(files.begin(), files.begin() + 4);
+    allowed.push_back("Apology.release");
+    extract_entries(archive, stage, control, table(archive, {"Apology.release"}, allowed));
 }
 
 void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files)

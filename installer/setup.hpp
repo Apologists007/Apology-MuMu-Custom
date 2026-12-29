@@ -22,6 +22,7 @@ using apology::licensing::Client;
 struct Error { std::wstring text; };
 struct Cancelled {};
 struct Paused {};
+struct NoUpdate {};
 
 struct Handle {
     HANDLE value = INVALID_HANDLE_VALUE;
@@ -86,6 +87,7 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
                   const std::optional<std::string>& version = std::nullopt);
 void download(Client& license, Session session, HANDLE part, Control& control);
 void provision_engine(const fs::path& target, const fs::path& work, Control& control, HWND owner);
+void extract_update(HANDLE archive, const fs::path& stage, Control& control);
 void extract(HANDLE archive, const fs::path& stage, Control& control);
 void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files);
 int install_factory_engine(const fs::path& executable);
@@ -96,5 +98,9 @@ void preflight(const fs::path& target, Mode mode);
 void register_installation(const fs::path& target, const std::string& version);
 void unregister_installation(const fs::path& target);
 void launch(const fs::path& target);
+std::string recover_update(const fs::path& target);
+std::string update_version(const Release& release, const std::string& base);
+void commit_update(const fs::path& target, const fs::path& stage, const std::string& base, const std::string& next, Control& control);
+void apply_update(const fs::path& target, const Session& session, const std::string& base, Control& control);
 void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner);
 }
