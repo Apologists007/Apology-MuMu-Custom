@@ -1,0 +1,42 @@
+#include <windows.h>
+1 RT_MANIFEST "setup.manifest"
+100 ICON "Apology.ico"
+101 RCDATA "artwork/icons/01-Winged-A.png"
+102 RCDATA "backgrounds/16x9/Cathedral_1920x1080.png"
+103 RCDATA "NOTICES.txt"
+104 RCDATA "reshade-6.9.1-apology/deps/openxr/LICENSE"
+
+VS_VERSION_INFO VERSIONINFO
+#ifdef APOLOGY_UNINSTALLER
+ FILEVERSION 102,0,4,0
+ PRODUCTVERSION 102,0,4,0
+#else
+ FILEVERSION 102,0,5,0
+ PRODUCTVERSION 102,0,5,0
+#endif
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "041904b0"
+  BEGIN
+#ifdef APOLOGY_UNINSTALLER
+   VALUE "FileDescription", "Apology Uninstaller"
+   VALUE "OriginalFilename", "ApologyUninstall.exe"
+   VALUE "FileVersion", "102.0.4"
+   VALUE "ProductVersion", "102.0.4"
+#else
+   VALUE "FileDescription", "Apology Setup"
+   VALUE "OriginalFilename", "ApologySetup.exe"
+   VALUE "FileVersion", "102.0.5"
+   VALUE "ProductVersion", "102.0.5"
+#endif
+   VALUE "ProductName", "Apology"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x419, 1200
+ END
+END

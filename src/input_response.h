@@ -119,7 +119,7 @@ public:
         : QWidget(parent), response(response) {
         setObjectName("QuickInputResponse");
         auto *layout=new QVBoxLayout(this);
-        layout->setContentsMargins(0,0,0,0);
+        layout->setContentsMargins(9,8,9,7);
         layout->setSpacing(6);
         auto *row=new QHBoxLayout;
         row->addWidget(new QLabel(QStringLiteral("Отклик"),this));

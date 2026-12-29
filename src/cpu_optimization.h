@@ -44,12 +44,14 @@ public:
         }
     }
 
+    void setLicensed(bool allowed) { licensed=allowed; }
+
     void queueAutomatic() {
-        if (!options.automatic || automaticQueued) return;
+        if (!licensed || !options.automatic || automaticQueued) return;
         automaticQueued=true;
         QTimer::singleShot(0,this,[this] {
             automaticQueued=false;
-            if (!options.automatic || (lastAutomatic && WaitForSingleObject(lastAutomatic.get(),0)==WAIT_TIMEOUT)) return;
+            if (!licensed || !options.automatic || (lastAutomatic && WaitForSingleObject(lastAutomatic.get(),0)==WAIT_TIMEOUT)) return;
             const DWORD pid=findGameProcess();
             if (!pid) return;
             lastAutomatic=Handle(OpenProcess(SYNCHRONIZE,FALSE,pid));
@@ -58,6 +60,7 @@ public:
     }
 
 private:
+    bool licensed=false;
     using SelectionMap=QList<QPair<Logical,QCheckBox *>>;
 
     static QLayout *containingLayout(QLayout *layout,QWidget *widget) {
@@ -71,6 +74,7 @@ private:
     }
 
     void attachPage(QWidget *shown) {
+        if (!licensed) return;
         auto *frame=shown->objectName()=="OriginalSettingsFrame" ? shown : shown->findChild<QWidget *>("OriginalSettingsFrame");
         if (!frame || frame->findChild<QWidget *>("ApologyCpuOptimization")) return;
         auto *anchor=frame->findChild<QAbstractButton *>("SettingsNav0");
