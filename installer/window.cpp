@@ -530,7 +530,10 @@ int run_setup(HINSTANCE instance, int show)
         const auto wait = WaitForSingleObject(gate, 0);
         if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return 1;
         try {
-            if (command == L"--remove-bundled-engine" && count == 3) result = remove_engine(args[2]);
+            if (command == L"--remove-bundled-engine") {
+                if (count == 3) result = remove_engine(args[2]);
+                if (count == 4 && std::wstring_view(args[3]) == L"--discover") result = remove_engine(args[2], true);
+            }
 #ifndef APOLOGY_UNINSTALLER
             if (command == L"--install-factory-engine" && count == 4) result = install_factory_engine(args[2], args[3]);
 #endif

@@ -387,7 +387,7 @@ void restore_factory_client(const fs::path& target, const fs::path& stage, const
     }
 }
 
-fs::path stock_client() { return known(FOLDERID_ProgramData) / L"XANTARES" / L"Client"; }
+fs::path stock_client() { return engine_paths().data / L"Client"; }
 
 bool managed_factory(const fs::path& target)
 {
@@ -479,7 +479,7 @@ void remove_factory_client(const fs::path& root, bool keep, Control& control)
     const auto receipt = state(root) / L"factory-client";
     if (!plain(factory_retained(root), false)) save_journal(factory_retained(root), stock_inventory);
     const auto local = state(root) / L"factory-inventory";
-    const auto inventory = plain(local, false) ? local : known(FOLDERID_ProgramFiles) / L"XANTARES" / L"SHA256SUMS.txt";
+    const auto inventory = plain(local, false) ? local : engine_paths().program / L"SHA256SUMS.txt";
     require(plain(inventory, false), L"Не найден перечень для безопасного удаления файлов движка.");
     const auto files = factory_files(inventory, control);
     for (const auto& [relative, digest] : files) {
@@ -560,12 +560,16 @@ void preflight(const fs::path& target, Mode mode)
     }
 }
 
-bool remove_factory_desktop_shortcut()
+bool remove_factory_shortcuts(const fs::path& engine)
 {
-    const auto engine = stock_client() / L"Bluestacks.exe";
     const auto desktop = remove_stock_link(known(FOLDERID_PublicDesktop) / L"XANTARES.lnk", engine);
     const auto start = remove_stock_link(known(FOLDERID_CommonPrograms) / L"XANTARES" / L"XANTARES.lnk", engine);
     return desktop && start;
+}
+
+bool remove_factory_desktop_shortcut()
+{
+    return remove_factory_shortcuts(stock_client() / L"Bluestacks.exe");
 }
 
 int install_factory_engine(const fs::path& executable, const fs::path& target)
@@ -597,7 +601,7 @@ void provision_engine(const fs::path& target, const fs::path& stage, Control& co
     const auto registered = engine_owner();
     require(registered.empty() || same(registered, target), L"Системные компоненты уже закреплены за другой установкой Apology.");
     const auto stock = stock_client();
-    const auto program = known(FOLDERID_ProgramFiles) / L"XANTARES";
+    const auto program = engine_paths().program;
     const bool own_engine = managed_factory(target);
     if (!own_engine) return;
     const auto marker = state(target) / L"system-setup-started";
@@ -651,7 +655,7 @@ void install(const fs::path& target, const fs::path& stage, const Release& relea
     transaction(target, stage, release.version, false);
 }
 
-void uninstall(const fs::path& target, bool keep, Control& control, HWND owner)
+void uninstall(const fs::path& target, bool keep, Control& control, HWND owner, bool allow_discovery)
 {
     control.report({L"Удаляем Apology", L"Возвращаем прежние файлы и удаляем ярлыки.", 0, 0, 0, false, false});
     const auto request = removal_request(target);
@@ -665,26 +669,43 @@ void uninstall(const fs::path& target, bool keep, Control& control, HWND owner)
     const auto bundled_by = engine_owner();
     const auto engine_removal = state(target) / L"bundled-engine-removal";
     const bool owned_engine = !bundled_by.empty() && same(bundled_by, target);
-    if (owned_engine || plain(engine_removal, false)) {
+    const bool legacy_client = allow_discovery && bundled_by.empty() &&
+        (managed_factory(target) || (plain(factory_retained(target), false) &&
+            small_file(factory_retained(target), 64) == stock_inventory));
+    const auto paths = owned_engine || legacy_client ? engine_paths() : EnginePaths{};
+    const bool discovered = legacy_client && discover_bundled_engine(paths);
+    if ((owned_engine || discovered) && !plain(engine_removal, false))
+        save_journal(engine_removal, utf8(paths.program.native() + L"\n" + paths.data.native() + L"\n" + paths.volumes.native()));
+    if (plain(engine_removal, false)) {
         for (const auto name : {L"Xantares.Native.json", L"installation.id", L"stock-android.flag"}) {
             const auto file = target / name;
             if (plain(file, false)) require(DeleteFileW(file.c_str()), L"Не удалось удалить настройки компонентов Android.");
         }
     }
     remove_factory_client(target, keep, control);
-    if (owned_engine) {
-        if (!plain(engine_removal, false)) save_journal(engine_removal, "1");
+    if (owned_engine || discovered) {
         control.report({L"Удаляем компоненты Android", L"Windows может запросить права для удаления драйвера.", 0, 0, 0, false, false});
-        const auto code = run_elevated(L"--remove-bundled-engine " + quoted(target), owner);
+        const auto code = run_elevated(L"--remove-bundled-engine " + quoted(target) +
+            (discovered ? L" --discover" : L""), owner);
         if (code == 3010)
             throw Error{L"Перезагрузите Windows и повторно откройте удаление Apology, чтобы завершить очистку."};
         require(code == 0, L"Не удалось удалить компоненты Android. Закройте Apology и повторите операцию.");
     }
     if (plain(engine_removal, false)) {
         require(engine_owner().empty(), L"Операция с системными компонентами Android ещё не завершена.");
-        require(remove_stock_link(known(FOLDERID_Desktop) / L"XANTARES.lnk", stock_client() / L"Bluestacks.exe"),
+        const auto journal = wide(small_file(engine_removal, 4096));
+        EnginePaths previous = engine_paths();
+        if (journal != L"1") {
+            const auto split = journal.find(L'\n');
+            require(split != std::wstring::npos && split > 0, L"Повреждён журнал удаления компонентов Android.");
+            const auto volumes = journal.find(L'\n', split + 1);
+            require(volumes != std::wstring::npos && volumes > split + 1 && volumes + 1 < journal.size(),
+                L"Повреждён журнал удаления компонентов Android.");
+            previous = {journal.substr(0, split), journal.substr(split + 1, volumes - split - 1), journal.substr(volumes + 1)};
+        }
+        require(remove_stock_link(known(FOLDERID_Desktop) / L"XANTARES.lnk", previous.data / L"Client" / L"Bluestacks.exe"),
             L"Не удалось удалить ярлык компонентов Android.");
-        remove_engine_user_data();
+        remove_engine_user_data(previous);
         require(DeleteFileW(engine_removal.c_str()), L"Не удалось закрыть журнал удаления компонентов Android.");
     }
     if (!keep) {
@@ -763,7 +784,7 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         const auto gate = lock_client(target);
         recover(target);
     }
-    if (mode == Mode::remove) { uninstall(target, keep, control, owner); return; }
+    if (mode == Mode::remove) { uninstall(target, keep, control, owner, true); return; }
     auto license = license_client();
     const auto installed = installed_version(target);
     if (mode == Mode::repair && !installed.empty() && (!session || session->release.version != installed))
