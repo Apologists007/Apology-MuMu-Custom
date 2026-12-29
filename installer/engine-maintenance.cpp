@@ -243,7 +243,7 @@ int remove_driver()
 {
     const Service scm(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle);
     require(!!scm, L"Не удалось открыть диспетчер служб Windows.");
-    const Service driver(OpenServiceW(scm.get(), driver_name,
+    Service driver(OpenServiceW(scm.get(), driver_name,
         SERVICE_QUERY_CONFIG | SERVICE_CHANGE_CONFIG | SERVICE_QUERY_STATUS | SERVICE_STOP | DELETE), CloseServiceHandle);
     if (!driver) {
         const auto code = GetLastError();
@@ -276,7 +276,13 @@ int remove_driver()
     }
     require(DeleteService(driver.get()) || GetLastError() == ERROR_SERVICE_MARKED_FOR_DELETE,
         L"Не удалось снять регистрацию драйвера Android.");
-    return 0;
+    driver.reset();
+    const Service remaining(OpenServiceW(scm.get(), driver_name, SERVICE_QUERY_STATUS), CloseServiceHandle);
+    if (remaining) return 3010;
+    const auto code = GetLastError();
+    require(code == ERROR_SERVICE_DOES_NOT_EXIST || code == ERROR_SERVICE_MARKED_FOR_DELETE,
+        L"Не удалось проверить снятие регистрации драйвера Android.");
+    return code == ERROR_SERVICE_MARKED_FOR_DELETE ? 3010 : 0;
 }
 
 using Microsoft::WRL::ComPtr;
