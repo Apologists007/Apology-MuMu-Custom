@@ -71,6 +71,21 @@ test("diagnostic request requires the selected activation, consent and a bounded
  const cancelled=await json(start(),201);
  await json(adm("/diagnostics/"+cancelled.id+"/cancel","POST",{reason:"Closed fixture"}),200);
  await json(action(a,activation,"accept",cancelled.id),409);
+ const history="/diagnostics/history/"+activation.id;
+ const previous=await json(adm(history),200);
+ assert.deepEqual(new Set(previous.items.map(item=>item.state)),new Set(["uploaded","cancelled","declined"]));
+ assert.equal(previous.items.find(item=>item.id===request.id).has_report,false);
+ assert.deepEqual((await json(adm("/diagnostics/history/"+other.id),200)).items,[]);
+ const timestamp=Math.floor(Date.now()/1000)-60;
+ await database.batch(Array.from({length:20},()=>database.prepare(
+  "INSERT INTO diagnostic_requests(id,activation_id,state,created_at,expires_at) VALUES(?,?,'cancelled',?,?)"
+ ).bind(randomUUID(),activation.id,timestamp,timestamp+1)));
+ const page=await json(adm(history),200);
+ assert.equal(page.items.length,20);
+ const tail=await json(adm(history+"?cursor="+encodeURIComponent(page.next_cursor)),200);
+ assert.equal(tail.items.length,3);
+ assert.equal(new Set([...page.items,...tail.items].map(item=>item.id)).size,23);
+ await json(adm(history+"?cursor=invalid"),400);
  const stale=await exchange(a,activation.id);
  assert.equal(stale.id,activation.id);
  await json(action(a,activation,"pending"),403);

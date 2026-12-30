@@ -3,6 +3,7 @@ import {importDevice, splitJws} from "./crypto";
 
 const day = 86400;
 const retention = 7 * day;
+const historyRetention = 30 * day;
 const maximum = 64 * 1024;
 const unavailable = () => fail("DIAGNOSTICS_UNAVAILABLE",404,"Diagnostic request unavailable.");
 const conflict = () => fail("DIAGNOSTICS_CONFLICT",409,"Diagnostic request changed.");
@@ -32,7 +33,7 @@ function report(value: unknown) {
  return data;
 }
 
-type Row = {id:string; state:string; expires_at:number; uploaded_at:number|null; report_key:string|null; report_digest:string|null};
+type Row = {id:string; state:string; created_at:number; expires_at:number; uploaded_at:number|null; report_key:string|null; report_digest:string|null};
 const activationQuery = `SELECT a.activation_id,c.device_key,c.decision FROM windows_download_entitlements a
  JOIN challenges c ON c.result_activation=a.activation_id AND c.license_id=a.license_id
  JOIN signing_policy p ON p.id=1 AND p.generation=c.result_generation AND p.kid=c.result_kid
@@ -110,12 +111,35 @@ export async function getDiagnostic(d: DB, e: Env, request: string, rid: string)
  if (!diagnosticsEnabled(e)) return unavailable();
  const row = await first<Row>(d,"SELECT * FROM diagnostic_requests WHERE id=?",request);
  if (!row) return unavailable();
- const {id:diagnosticId,state,expires_at} = row;
+ const {id:diagnosticId,state,expires_at,uploaded_at} = row;
  if (state !== "uploaded" || !row.report_key || !row.uploaded_at || row.uploaded_at + retention <= now())
   return response({id:diagnosticId,state:state !== "uploaded" && expires_at <= now() ? "expired" : state,expires_at,report:null},200,rid);
  const file = await e.DIAGNOSTIC_REPORTS!.get(row.report_key);
  if (!file || file.size > maximum) return unavailable();
- return response({id:diagnosticId,state,expires_at,report:report(await file.json())},200,rid);
+ const content = await file.text();
+ if (await hash(bytes(content)) !== row.report_digest) return unavailable();
+ return response({id:diagnosticId,state,expires_at,uploaded_at,report:report(JSON.parse(content))},200,rid);
+}
+
+export async function diagnosticHistory(d: DB, e: Env, activation: string, url: URL, rid: string) {
+ if (!diagnosticsEnabled(e)) return unavailable();
+ const params = url.searchParams;
+ for (const key of params.keys()) if (key !== "cursor" || params.getAll(key).length !== 1) return fail();
+ const cursor = params.get("cursor");
+ const boundary = cursor === null ? null : str(cursor,/^\d{1,10}:[0-9a-f-]{36}$/).split(":");
+ if (boundary) id(boundary[1]);
+ const result = await q(d,`SELECT id,state,created_at,expires_at,uploaded_at,report_key
+  FROM diagnostic_requests WHERE activation_id=? AND created_at>?
+  AND (? IS NULL OR (created_at,id)<(?,?))
+  ORDER BY created_at DESC,id DESC LIMIT 21`,activation,now()-historyRetention,
+  boundary?.[0] ?? null,boundary ? Number(boundary[0]) : 0,boundary?.[1] ?? "").all<Row>();
+ const items = result.results.slice(0,20).map(row => ({
+  id:row.id,created_at:row.created_at,expires_at:row.expires_at,uploaded_at:row.uploaded_at,
+  state:["pending","accepted"].includes(row.state) && row.expires_at<=now() ? "expired" : row.state,
+  has_report:!!row.report_key && row.uploaded_at !== null && row.uploaded_at + retention > now()
+ }));
+ const last = items.at(-1);
+ return response({items,next_cursor:result.results.length>20 && last ? last.created_at+":"+last.id : null},200,rid);
 }
 
 export async function latestDiagnostic(d: DB, e: Env, activation: string, rid: string) {
@@ -129,10 +153,11 @@ export async function expireDiagnostics(e: Env) {
  if (!e.DIAGNOSTIC_REPORTS) return;
  const d = db(e);
  const expired = await q(d,`SELECT id,report_key FROM diagnostic_requests
-  WHERE (state='uploaded' AND uploaded_at<=?) OR (state!='uploaded' AND expires_at<=?) LIMIT 100`,
-  now()-retention,now()-day).all<Pick<Row,"id"|"report_key">>();
+  WHERE report_key IS NOT NULL AND uploaded_at<=? LIMIT 100`,now()-retention).all<Pick<Row,"id"|"report_key">>();
  for (const row of expired.results) {
   if (row.report_key) await e.DIAGNOSTIC_REPORTS.delete(row.report_key);
-  await q(d,"DELETE FROM diagnostic_requests WHERE id=?",row.id).run();
+  await q(d,"UPDATE diagnostic_requests SET report_key=NULL,report_digest=NULL WHERE id=?",row.id).run();
  }
+ await q(d,`DELETE FROM diagnostic_requests WHERE id IN
+  (SELECT id FROM diagnostic_requests WHERE created_at<=? AND report_key IS NULL LIMIT 100)`,now()-historyRetention).run();
 }

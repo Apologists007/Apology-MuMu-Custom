@@ -28,6 +28,7 @@ export async function local({publicPort=8787,adminPort=8788,persist=false,public
   const statements=readFileSync("migrations/0004_diagnostics.sql","utf8").split(";").map(s=>s.trim()).filter(Boolean);
   await database.batch(statements.map(s=>database.prepare(s)));
  }
+ await database.prepare(readFileSync("migrations/0005_diagnostic_history.sql","utf8").trim()).run();
  await database.batch([database.prepare("INSERT INTO signing_policy VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,kid=excluded.kid,keyset_hash=excluded.keyset_hash").bind(tc.ks.payload.generation,pb.LEASE_KID,b64(sha(pb.KEYSET)))]);
  return {mf,database,tc,download:await mf.getWorker("download"),bucket:await mf.getR2Bucket("RELEASES","download"),admin:await mf.getWorker("admin"),public:await mf.getWorker("public"),publicOrigin:"http://127.0.0.1:"+publicPort,adminOrigin:"http://127.0.0.1:"+adminPort}
 }

@@ -66,7 +66,7 @@ async function read(req:Request,a:Identity,d:DB,parts:string[],rid:string){let u
  else return notFound();
  return response(data,200,rid)
 }
-import {createDiagnostic,diagnosticsEnabled,getDiagnostic,latestDiagnostic} from "./diagnostics";
+import {createDiagnostic,diagnosticHistory,diagnosticsEnabled,getDiagnostic,latestDiagnostic} from "./diagnostics";
 
 export type Mutation={status:number;result:unknown;scope:string;action:string;before:unknown;after:unknown;statements:D1PreparedStatement[];secret:boolean};
 async function prepare(d:DB,e:Env,a:Identity,method:string,parts:string[],o:Obj):Promise<Mutation>{
@@ -115,7 +115,7 @@ export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,asset
  if(assets&&Object.hasOwn(assets,u.pathname)){checkMethod(req,["GET"]);const asset=assets[u.pathname];return new Response(asset.body,{headers:{"Content-Type":asset.type,"Cache-Control":"no-store","X-Request-Id":rid,"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}})}
  if(!u.pathname.startsWith("/admin/v1/"))return notFound();const parts=u.pathname.slice(10).split("/");if(parts.some(x=>!x))return notFound();let [r,i,op,pc]=parts;let methods:string[]=[];
  if(r==="diagnostics"&&parts.length===1)methods=["POST"];
- else if(r==="diagnostics"&&(parts.length===2||i==="device"&&parts.length===3))methods=["GET"];
+ else if(r==="diagnostics"&&(parts.length===2||(i==="device"||i==="history")&&parts.length===3))methods=["GET"];
  else if(r==="diagnostics"&&op==="cancel"&&parts.length===3)methods=["POST"];
  else if(r==="releases"&&parts.length===1)methods=["GET","POST"];
  else if(r==="releases"&&i==="control"&&parts.length===2)methods=["GET","PATCH"];
@@ -128,6 +128,6 @@ export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,asset
  else if(r==="licenses"&&op==="rotate-key"&&parts.length===3||r==="activations"&&op==="reset"&&parts.length===3)methods=["POST"];
  else if(r==="licenses"&&op==="grants"&&parts.length===4||r==="policies"&&parts.length===2)methods=["PATCH"];
  else return notFound();
- checkMethod(req,methods);let d=db(e);if(req.method==="GET"){if(r==="diagnostics"){requireRole(a,"support");if(u.search)invalid();return i==="device"?await latestDiagnostic(d,e,id(op),rid):await getDiagnostic(d,e,id(i),rid)}return await read(req,a,d,parts,rid)}if(u.search)invalid();if(req.headers.get("Origin")!==e.ADMIN_ORIGIN||req.headers.get("X-Apology-CSRF")!=="1")return forbidden();return await mutate(req,e,a,d,parts,rid)
+ checkMethod(req,methods);let d=db(e);if(req.method==="GET"){if(r==="diagnostics"){requireRole(a,"support");if(i==="history")return await diagnosticHistory(d,e,id(op),u,rid);if(u.search)invalid();return i==="device"?await latestDiagnostic(d,e,id(op),rid):await getDiagnostic(d,e,id(i),rid)}return await read(req,a,d,parts,rid)}if(u.search)invalid();if(req.headers.get("Origin")!==e.ADMIN_ORIGIN||req.headers.get("X-Apology-CSRF")!=="1")return forbidden();return await mutate(req,e,a,d,parts,rid)
  }catch(err){return errorResponse(err,rid)}finally{console.log(JSON.stringify({request_id:rid,actor:actor??"unauthenticated",method:req.method,area:"admin"}))}
 }
