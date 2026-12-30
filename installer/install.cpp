@@ -589,6 +589,73 @@ bool kernel_driver_registered(const wchar_t* name)
     return (status.dwServiceType & SERVICE_KERNEL_DRIVER) != 0;
 }
 
+namespace {
+protocol::Json installation_readiness(const fs::path& target)
+{
+    protocol::Json checks = {{"native_config", false}, {"runtime", false}, {"hypervisor", false},
+        {"engine_data", false}, {"mapper_writable", false}, {"mumu_registered", false},
+        {"mumu_running", false}, {"game_input_running", false}};
+    const auto native = target / L"Xantares.Native.json";
+    if (plain(native, false)) {
+        const auto config = protocol::Json::parse(small_file(native, 65536), nullptr, false);
+        checks["native_config"] = config.is_object();
+        if (config.is_object()) {
+            const auto path = [&config](const char* name) {
+                if (!config.contains(name) || !config[name].is_string()) return fs::path{};
+                const auto candidate = fs::path(wide(config[name].get<std::string>()));
+                return candidate.is_absolute() && plain(candidate, true) ? candidate : fs::path{};
+            };
+            const auto runtime = path("RuntimeRoot");
+            const auto hypervisor = path("HypervisorRoot");
+            checks["runtime"] = !runtime.empty() && plain(runtime / L"nx_main/adb.exe", false) &&
+                plain(runtime / L"nx_device/15.0/device/VaddressDevice.dll", false);
+            checks["hypervisor"] = !hypervisor.empty() && plain(hypervisor / L"MuMuNxHeadless.exe", false);
+            checks["engine_data"] = !path("EngineData").empty();
+            const auto mapper = path("CfgRoot");
+            if (!mapper.empty()) {
+                const Handle access(CreateFileW(win_path(mapper).c_str(), FILE_ADD_FILE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+                checks["mapper_writable"] = access.valid();
+            }
+        }
+    }
+    const auto manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (manager) {
+        const auto service = [manager](const wchar_t* name) {
+            SERVICE_STATUS status{};
+            if (const auto handle = OpenServiceW(manager, name, SERVICE_QUERY_STATUS)) {
+                QueryServiceStatus(handle, &status);
+                CloseServiceHandle(handle);
+            }
+            return status;
+        };
+        const auto mumu = service(L"MuMuNxSup");
+        checks["mumu_registered"] = (mumu.dwServiceType & SERVICE_KERNEL_DRIVER) != 0;
+        checks["mumu_running"] = mumu.dwCurrentState == SERVICE_RUNNING;
+        checks["game_input_running"] = service(L"GameInputRedistService").dwCurrentState == SERVICE_RUNNING ||
+            service(L"GameInputSvc").dwCurrentState == SERVICE_RUNNING;
+        CloseServiceHandle(manager);
+    }
+    const bool ready = std::all_of(checks.begin(), checks.end(), [](const auto& value) { return value == true; });
+    return {{"schema", "apology-installation/1"}, {"status", ready ? "ready" : "warning"}, {"checks", checks}};
+}
+
+void finish_readiness(const fs::path& target, Control& control)
+{
+    auto result = installation_readiness(target);
+    if (result["status"] == "warning")
+        control.report({L"Установка завершена с замечаниями", L"Сохранена проверка готовности Android и устройств ввода."});
+    Scratch stage(state(target));
+    const auto report = stage.path / L"readiness.json";
+    save(report, result.dump());
+    const auto destination = state(target) / L"readiness.json";
+    plain(destination, false);
+    require(MoveFileExW(win_path(report).c_str(), win_path(destination).c_str(),
+        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH), L"Не удалось записать проверку готовности.");
+}
+}
+
 void repair_factory_client(const fs::path& target, const fs::path& stage, const std::string& version, Control& control)
 {
     if (!managed_factory(target)) return;
@@ -685,6 +752,20 @@ std::string installed_version(const fs::path& target)
     const auto path = state(target) / L"installed";
     if (!plain(path, false)) return {};
     return small_file(path, 48);
+}
+
+Handle verify_diagnostic_script(const fs::path& target, const fs::path& relative)
+{
+    const auto version = installed_version(target);
+    require(!version.empty(), L"Не найдена установка Apology.");
+    const auto catalog = read_catalog(target, version);
+    const auto entry = catalog.files.find(relative.generic_u8string());
+    require(entry != catalog.files.end(), L"Модуль диагностики отсутствует в подписанном выпуске.");
+    const auto script = target / relative;
+    directories(script.parent_path(), false);
+    auto held = open_read(script);
+    require(length(held) == entry->second.bytes && hash(held, true) == entry->second.sha256, L"Файл диагностики повреждён.");
+    return held;
 }
 
 fs::path registered_client() { return from_reg(L"InstallLocation"); }
@@ -1295,6 +1376,8 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         if (plain(target, true)) require(RemoveDirectoryW(target.c_str()), L"Для установки движка нужна пустая папка.");
         require(MoveFileExW(client.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH), L"Не удалось разместить Apology в выбранной папке.");
     }
+    const auto pending_install = state(target) / L"system-readiness-pending";
+    if (!plain(pending_install, false)) save_journal(pending_install, "1");
     provision_engine(target, stage, control, owner);
     install_defaults(target, stage, control);
     initialize_catalog(target, stage, release.version, control);
@@ -1305,7 +1388,9 @@ void work(const fs::path& target, Mode mode, std::optional<Session> session, boo
         if (result == 3010) throw Error{L"Перезагрузите Windows и снова откройте ApologySetup, чтобы завершить установку PawnIO."};
         require(result == 0 && kernel_driver_registered(L"PawnIO"), L"Не удалось установить драйвер датчиков PawnIO.");
     }
+    finish_readiness(target, control);
     register_installation(target, release.version);
+    require(DeleteFileW(win_path(pending_install).c_str()), L"Не удалось завершить проверку установки.");
     if (plain(previous_factory, false))
         require(DeleteFileW(previous_factory.c_str()), L"Не удалось завершить запись повторной установки.");
     if (!local) DeleteFileW(archive.c_str());
@@ -1465,6 +1550,18 @@ void offline_components(const fs::path& sandbox, const fs::path& base_stage, con
     }
     require(recover_update(root) == next && check_components(root, next, control), L"Audit: OTA did not persist");
     const auto updated = read_catalog(root, next);
+    const std::string diagnostic_module = "ApologyModules/Diagnostics/Apology-Input-Diagnostics.cmd";
+    if (updated.files.count(diagnostic_module)) {
+        const auto path = wide(diagnostic_module);
+        { const auto verified = verify_diagnostic_script(root, path); }
+        require(installation_readiness(root)["status"] == "warning", L"Audit: missing engine config was not reported");
+        require(DeleteFileW(win_path(root / path).c_str()), L"Audit: cannot replace test diagnostics");
+        save(root / path, "tampered diagnostic");
+        bool blocked = false;
+        try { const auto verified = verify_diagnostic_script(root, path); }
+        catch (const Error&) { blocked = true; }
+        require(blocked, L"Audit: unverified diagnostics could start");
+    }
     for (const auto& [name, file] : baseline.files) {
         if (!updated.files.count(name))
             require(!plain(root / wide(name), false), L"Audit: obsolete file still exists");
@@ -1476,6 +1573,9 @@ void offline_components(const fs::path& sandbox, const fs::path& base_stage, con
     const auto station = test.path / L"repair";
     extract_signed(repair, repair_zip, station);
     apply_catalog(root, station, next, next, true, control);
+    if (updated.files.count(diagnostic_module)) {
+        const auto verified = verify_diagnostic_script(root, wide(diagnostic_module));
+    }
     require(check_components(root, next, control) && small_file(root / L"ReShade.ini", 128) == "user preset" &&
         small_file(root / L"userdata.vdi", 128) == "test Android data", L"Audit: repair or user data check failed");
 }

@@ -44,8 +44,9 @@ struct Request {
     Internet request;
     DWORD status = 0;
 
-    Request(const wchar_t* method, const std::wstring& path, const std::wstring& headers, std::string data = {})
-        : request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Request(const wchar_t* method, const std::wstring& path, const std::wstring& headers, std::string data = {},
+            Endpoint destination = endpoint())
+        : target(destination), request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
               WINHTTP_DEFAULT_ACCEPT_TYPES, target.flags))
     {
         DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
@@ -173,6 +174,29 @@ Client license_client()
     config.embedded_keyset = production_keyset;
     config.transport = sdk::make_https_transport(production_origin);
     return Client(std::move(config));
+}
+
+std::string diagnostic_request(const std::string& action, const std::string& request, const std::string& report)
+{
+    auto client = license_client();
+    const auto grant = client.authorize_download().get();
+    if (!grant.online_verified || !grant.download) throw Error{license_error(grant)};
+    const auto proof = grant.download->diagnostics_proof(action, request, report);
+    const Json payload{{"challenge_id", grant.download->challenge_id()},
+        {"request_id", request == "-" ? Json(nullptr) : Json(request)}, {"proof", proof},
+        {"report", report.empty() ? Json(nullptr) : Json::parse(report)}};
+    const std::wstring origin = production_origin;
+    URL_COMPONENTS url{};
+    url.dwStructSize = sizeof(url);
+    url.dwHostNameLength = static_cast<DWORD>(-1);
+    require(WinHttpCrackUrl(origin.c_str(), 0, 0, &url) && url.nScheme == INTERNET_SCHEME_HTTPS,
+        L"Адрес службы диагностики недоступен.");
+    const std::wstring host(url.lpszHostName, url.dwHostNameLength);
+    const Request answer(L"POST", L"/v1/diagnostics/" + wide(action), L"Content-Type: application/json\r\n",
+        payload.dump(), {host.c_str(), url.nPort, WINHTTP_FLAG_SECURE});
+    if (answer.status == 404 && action == "pending") return R"({"request":null})";
+    require(answer.status == 200, L"Служба диагностики отклонила запрос или временно недоступна.");
+    return answer.body();
 }
 
 void confirm_license(Client& license, Control& control)
@@ -326,6 +350,7 @@ void offline_transfer(HANDLE part, Count size, const std::string& digest, const 
         const std::string& challenge_id() const override { return id; }
         std::string session_proof(const std::optional<std::string>&) const override { return {}; }
         sdk::DownloadHeaders archive_proof(const std::string&) const override { return {protocol::new_challenge_id(), "1", "test"}; }
+        std::string diagnostics_proof(const std::string&, const std::string&, const std::string&) const override { return {}; }
         std::int64_t server_time() const override { return 1; }
     };
     Control control;

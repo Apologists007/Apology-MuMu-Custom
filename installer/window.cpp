@@ -576,6 +576,9 @@ int run_setup(HINSTANCE instance, int show)
     const auto args = arguments.get();
 #endif
 #ifndef APOLOGY_UNINSTALLER
+    if (args && count == 2 && std::wstring_view(args[1]) == L"--diagnostics" &&
+        _wcsicmp(self().filename().c_str(), L"ApologyUpdater.exe") == 0)
+        return diagnostics(self().parent_path());
     if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
         try { result = install_factory_engine(args[2]); }
         catch (const std::exception&) { result = 1; }

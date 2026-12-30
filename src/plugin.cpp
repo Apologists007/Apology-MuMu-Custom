@@ -18,6 +18,7 @@
 #include "cpu_optimization.h"
 #include "crosshair_runtime.h"
 #include "license_ui.h"
+#include "diagnostic_trace.h"
 
 class ResolutionEvents final : public QObject {
 public:
@@ -178,6 +179,18 @@ public:
                             QMessageBox::warning(updates, QStringLiteral("Обновления Apology"),
                                 QStringLiteral("Не удалось открыть средство обновления."));
                     });
+                    if (client.exists("ApologyModules/Diagnostics/Apology-Input-Diagnostics.cmd")) {
+                        auto *support = new QPushButton(QStringLiteral("Диагностика Apology"),container);
+                        support->setObjectName("ApologyDiagnosticsButton");
+                        support->setAutoDefault(false);
+                        container->layout()->addWidget(support);
+                        connect(support,&QPushButton::clicked,this,[this,launcher] {
+                            if (!diagnosticTrace) {
+                                diagnosticTrace = new DiagnosticTrace(this);
+                                diagnosticTrace->start(launcher);
+                            }
+                        });
+                    }
                 }
             });
         }
@@ -196,6 +209,7 @@ private:
     ApologyAppearance appearance;
     ApologyLicense license;
     std::unique_ptr<ResolutionEvents> core;
+    QPointer<DiagnosticTrace> diagnosticTrace;
     bool offered=false;
 };
 

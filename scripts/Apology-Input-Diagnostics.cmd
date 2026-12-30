@@ -9,6 +9,8 @@ exit /b %APOLOGY_INPUT_EXIT%
 # APOLOGY_INPUT_POWERSHELL
 $ErrorActionPreference = 'Stop'
 $inventoryOnly = $env:APOLOGY_INPUT_MODE -eq '--inventory'
+$managed = $env:APOLOGY_INPUT_MODE -in '--managed','--support'
+$support = $env:APOLOGY_INPUT_MODE -eq '--support'
 $report = [ordered]@{ schema = 'apology-input/2'; phases = @() }
 
 function Read-Json([string] $Path, [int] $Limit = 1MB) {
@@ -170,7 +172,7 @@ function Log-Signals([string] $Path) {
     $result
 }
 
-function Start-Adb([string[]] $Arguments) {
+function Start-Adb([string[]] $Arguments, [switch] $InputStream) {
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $script:adb
     $start.Arguments = $Arguments -join ' '
@@ -182,7 +184,9 @@ function Start-Adb([string[]] $Arguments) {
         $start.EnvironmentVariables.Remove($name)
     }
     $process = [Diagnostics.Process]::Start($start)
-    @{ process = $process; stdout = $process.StandardOutput.ReadToEndAsync(); stderr = $process.StandardError.ReadToEndAsync() }
+    $stdout = if ($InputStream) { [ApologyInputProbe]::ReadInput($process.StandardOutput) }
+        else { $process.StandardOutput.ReadToEndAsync() }
+    @{ process = $process; stdout = $stdout; stderr = $process.StandardError.ReadToEndAsync() }
 }
 
 function Finish-Adb($Job, [int] $Milliseconds, [switch] $Stream) {
@@ -312,8 +316,11 @@ function Read-Events($EventResult, $Devices) {
 function Load-WindowsProbe {
     Add-Type -TypeDefinition @'
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 public static class ApologyInputProbe {
     [StructLayout(LayoutKind.Sequential)]
@@ -340,6 +347,41 @@ public static class ApologyInputProbe {
     [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr window, ref Point point);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    private delegate bool WindowVisitor(IntPtr window, IntPtr state);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr state);
+    private static readonly Regex Input = new Regex(@"/dev/input/(event\d+):\s+(EV_(?:KEY|ABS|REL))\s+(BTN_LEFT|BTN_TOUCH|ABS_MT_TRACKING_ID|ABS_(?:MT_POSITION_)?[XY]|REL_[XY])\s+(\S+)");
+    public static async Task<string> ReadInput(StreamReader source) {
+        var result = new StringBuilder();
+        string line;
+        while ((line = await source.ReadLineAsync().ConfigureAwait(false)) != null) {
+            if (result.Length >= 64000) continue;
+            Match match = Input.Match(line);
+            if (!match.Success) continue;
+            string code = match.Groups[3].Value;
+            string value = match.Groups[4].Value;
+            if (code.StartsWith("BTN_") && !Regex.IsMatch(value, "^(DOWN|UP|0{1,8}|0{1,7}1)$", RegexOptions.IgnoreCase)) continue;
+            if (code == "ABS_MT_TRACKING_ID") value = value == "-1" || value.Equals("ffffffff", StringComparison.OrdinalIgnoreCase) ? "-1" : "1";
+            else if (!code.StartsWith("BTN_")) value = "axis";
+            result.Append("/dev/input/").Append(match.Groups[1].Value).Append(": ").Append(match.Groups[2].Value)
+                .Append(' ').Append(code).Append(' ').AppendLine(value);
+        }
+        return result.ToString();
+    }
+    public static bool? InsideCanvas(IntPtr parent, Point screen) {
+        bool found = false, inside = false;
+        EnumChildWindows(parent, delegate(IntPtr child, IntPtr ignored) {
+            var name = new StringBuilder(128);
+            GetClassName(child, name, name.Capacity);
+            if (!name.ToString().Equals("EtherealCanvas", StringComparison.OrdinalIgnoreCase)) return true;
+            Rect area;
+            Point point = screen;
+            if (!GetClientRect(child, out area) || !ScreenToClient(child, ref point)) return true;
+            found = true;
+            inside = point.X >= area.Left && point.X < area.Right && point.Y >= area.Top && point.Y < area.Bottom;
+            return !inside;
+        }, IntPtr.Zero);
+        return found ? (bool?)inside : null;
+    }
     public static bool Left() { return (GetAsyncKeyState(GetSystemMetrics(23) != 0 ? 2 : 1) & 0x8000) != 0; }
     public static GuiThread ThreadInfo(IntPtr window) {
         uint process;
@@ -395,6 +437,7 @@ function Sample-Host {
     if ($cursor -and $fgLabel -like 'emulator*') {
         $root = [ApologyInputProbe]::GetAncestor($foreground, 2)
         $state.hit_in_foreground_window = $hit -ne [IntPtr]::Zero -and [ApologyInputProbe]::GetAncestor($hit, 2) -eq $root
+        $state.inside_canvas = [ApologyInputProbe]::InsideCanvas($root, $point)
         $rect = New-Object ApologyInputProbe+Rect
         if ([ApologyInputProbe]::GetClientRect($root, [ref]$rect) -and [ApologyInputProbe]::ScreenToClient($root, [ref]$point)) {
             $state.window_pixels = @($rect.Right, $rect.Bottom)
@@ -440,7 +483,9 @@ function Test-PhysicalPress([string] $App, $Devices) {
     Write-Host 'После высокого сигнала нажмите внутри Android и держите ЛКМ около 6 секунд. После низкого сигнала отпустите.'
     $wait = [Diagnostics.Stopwatch]::StartNew()
     $armed = $false
-    $stream = $null
+    $streams = @()
+    $mapping = $null
+    $trace = $null
     try {
         # Exclude the click that merely activates the Windows window.
         while ($wait.ElapsedMilliseconds -lt 20000) {
@@ -449,7 +494,6 @@ function Test-PhysicalPress([string] $App, $Devices) {
             Start-Sleep -Milliseconds 100
         }
         if (!$armed) { $phase.status = 'emulator_not_foreground_with_released_button'; return $phase }
-        $stream = Start-Adb @('-s', $script:serial, 'shell', 'getevent', '-lt')
         $before = Sample-Host
         if (!$before.left) {
             $phase.baseline = @{
@@ -459,6 +503,28 @@ function Test-PhysicalPress([string] $App, $Devices) {
         }
         if (!$phase.baseline -or $phase.baseline.left_after) { $phase.baseline_quality = 'no_clean_sample' }
         else { $phase.baseline_quality = 'released' }
+        $targets = if ($App -eq 'training') { @('training') } else { @('play_store','settings') }
+        if ($managed -and $phase.baseline.dispatcher.focus -notin $targets) {
+            $phase.status = 'unexpected_guest_focus'
+            Write-Host 'Замер пропущен. Откройте указанный экран Android и запустите диагностику снова.'
+            return $phase
+        }
+        $selected = @($Devices.Keys | Where-Object {
+            $_ -cmatch '^event\d{1,4}$' -and ($Devices[$_].left -or $Devices[$_].touch -or $Devices[$_].absolute)
+        } | Sort-Object | Select-Object -First 8)
+        foreach ($device in $selected) {
+            $streams += Start-Adb @('-s', $script:serial, 'shell', 'getevent', '-lt', ('/dev/input/' + $device)) -InputStream
+        }
+        if ($phase.baseline.dispatcher.focus -in $targets -and
+            $env:APOLOGY_DIAGNOSTIC_TRACE -cmatch '^Local\\Apology\.InputTrace\.[0-9a-f-]{36}$') {
+            try {
+                $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($env:APOLOGY_DIAGNOSTIC_TRACE)
+                $trace = $mapping.CreateViewAccessor(0, 12)
+                $trace.Write(4, [int]0)
+                $trace.Write(8, [int]0)
+                $trace.Write(0, [int]1)
+            } catch {}
+        }
         Write-Host 'Сейчас нажмите внутри Android и держите ЛКМ.'
         try { [Console]::Beep(950, 140) } catch { [Media.SystemSounds]::Asterisk.Play() }
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -473,6 +539,10 @@ function Test-PhysicalPress([string] $App, $Devices) {
             $hostBefore = Sample-Host
             $elapsed = $hold.ElapsedMilliseconds
             $dispatcher = Read-Dispatcher (Guest @('dumpsys','input') 1400)
+            if ($managed -and $dispatcher.focus -notin $targets) {
+                $phase.status = 'guest_focus_changed'
+                return $phase
+            }
             $phase.samples += [ordered]@{ ms = $elapsed; host = $hostBefore; left_after = [ApologyInputProbe]::Left(); dispatcher = $dispatcher }
         }
         Write-Host 'Отпустите ЛКМ.'
@@ -483,7 +553,20 @@ function Test-PhysicalPress([string] $App, $Devices) {
         $phase.after = @{ host = $after; dispatcher = Read-Dispatcher (Guest @('dumpsys','input') 1400) }
         if ($after.left) { $phase.status = 'release_not_observed' }
     } finally {
-        if ($stream) { $phase.evdev = Read-Events (Finish-Adb $stream 0 -Stream) $Devices }
+        if ($trace) {
+            $trace.Write(0, [int]0)
+            $phase.qt_down = $trace.ReadInt32(4)
+            $phase.qt_up = $trace.ReadInt32(8)
+            $trace.Dispose()
+        }
+        if ($mapping) { $mapping.Dispose() }
+        if ($streams.Count) {
+            $results = @($streams | ForEach-Object { Finish-Adb $_ 0 -Stream })
+            $phase.evdev = Read-Events @{
+                stdout = $results.stdout -join [Environment]::NewLine; stderr = $results.stderr -join [Environment]::NewLine
+                code = if (@($results | Where-Object code -ne 0).Count) { 1 } else { 0 }
+            } $Devices
+        } else { $phase.evdev = @{ status = 'unavailable'; counts = @{} } }
     }
     $phase
 }
@@ -495,8 +578,11 @@ function Local-Path([string] $Path) {
 # Diagnostic entry point
 try {
     $reg = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Apology.Network' -ErrorAction SilentlyContinue
-    $client = Local-Path $reg.InstallLocation
-    if (!$client) { $client = Join-Path $env:ProgramData 'Apology\Client' }
+    $client = if ($managed) { Local-Path $env:APOLOGY_INPUT_MANAGED_ROOT } else { Local-Path $reg.InstallLocation }
+    if (!$client) {
+        if ($managed) { throw 'Managed client directory unavailable' }
+        $client = Join-Path $env:ProgramData 'Apology\Client'
+    }
     $native = Read-Json (Join-Path $client 'Xantares.Native.json')
     $runtime = Local-Path $native.RuntimeRoot
     $hypervisor = Local-Path $native.HypervisorRoot
@@ -508,6 +594,10 @@ try {
     $report.client_version = if ($version) { $version } else { $releaseVersion }
     $report.setup_version = $version
     $report.release_manifest_version = $releaseVersion
+    $receipt = Read-Json (Join-Path $client '.apology-setup\readiness.json') 4096
+    $report.installation = if (Test-Path -LiteralPath (Join-Path $client '.apology-setup\system-readiness-pending')) { 'warning' }
+        elseif ($receipt.schema -eq 'apology-installation/1' -and $receipt.status -in 'ready','warning') { $receipt.status }
+        else { 'missing' }
     $report.windows = [Environment]::OSVersion.Version.ToString()
     $runtimeConfig = if ($runtime) { Read-Json (Join-Path $runtime 'configs\install_config.json') }
     $report.engine_version = if ($runtimeConfig.product.version -match '^\d{1,5}(?:\.\d{1,5}){2,4}$') { $runtimeConfig.product.version }
@@ -601,7 +691,42 @@ try {
 
 $folder = Split-Path -Parent $env:APOLOGY_INPUT_DIAGNOSTICS
 $name = 'Apology-Input-Report-v2-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.json'
-$destination = Join-Path $folder $name
-$report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $destination -Encoding UTF8
-Write-Host "Готово. Отчёт рядом с CMD: $name"
+$destination = if ($managed) { $env:APOLOGY_INPUT_MANAGED_REPORT } else { Join-Path $folder $name }
+if ($support) {
+    $remotePhases = @(foreach ($phase in $report.phases) {
+        $held = @($phase.samples | Where-Object { $_.host.left -and $_.left_after })
+        $guestAccess = $phase.evdev.status
+        if ($guestAccess -notin 'ok','permission_limited') { $guestAccess = 'unavailable' }
+        $down = 0
+        if ($guestAccess -eq 'ok') {
+            foreach ($counts in $phase.evdev.counts.Values) {
+                $down += [Math]::Max([Math]::Max($counts.left_down, $counts.touch_down), $counts.tracking_start)
+            }
+        }
+        $canvas = @($held.host | Where-Object { $null -ne $_.inside_canvas })
+        $restrained = @($held.host | Where-Object { $_.hit -eq 'overlay' -or $_.frame_generation.status -eq 'overlay' })
+        [ordered]@{ app = $phase.requested_app; held = $held.Count
+            guest_down = if ($guestAccess -eq 'ok') { [Math]::Min(1024, $down) } else { $null }
+            dispatch_touch = if (@($held | Where-Object {$_.dispatcher.state -in 'touch','none','hover_only'}).Count) {
+                @($held | Where-Object {$_.dispatcher.state -eq 'touch'}).Count
+            } else { $null }
+            qt_down = if ($null -ne $phase.qt_down) { [Math]::Min(1024, $phase.qt_down) } else { $null }
+            qt_up = if ($null -ne $phase.qt_up) { [Math]::Min(1024, $phase.qt_up) } else { $null }
+            guest_access = $guestAccess
+            viewport = if (@($canvas | Where-Object inside_canvas).Count) { 'inside' } elseif ($canvas.Count) { 'outside' } else { 'unknown' }
+            overlay = if ($restrained.Count) { 'active' } elseif (@($held.host | Where-Object {
+                $_.frame_generation.status -and $_.frame_generation.status -ne 'unavailable' }).Count) { 'clear' } else { 'unknown' }
+        }
+    })
+    $remote = [ordered]@{ schema = 'apology-diagnostics/1'
+        version = if ($report.client_version) { $report.client_version } else { 'unknown' }
+        installation = if ($report.installation) { $report.installation } else { 'unknown' }
+        guest = if ($report.guest.status -eq 'connected') { 'connected' } else { 'unavailable' }
+        phases = $remotePhases
+    }
+    $remote | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $destination -Encoding UTF8
+} else {
+    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $destination -Encoding UTF8
+}
+Write-Host "Готово. Отчёт: $destination"
 if ($report.error) { Write-Host 'Отчёт частичный. Код ошибки записан в поле error.'; exit 1 }

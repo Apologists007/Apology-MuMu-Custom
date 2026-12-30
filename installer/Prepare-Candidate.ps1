@@ -120,6 +120,11 @@ try {
         if ($ModulesDirectory) {
             Copy-Item -LiteralPath (Resolve-Path -LiteralPath $ModulesDirectory).Path -Destination "$stage/ApologyModules" -Recurse
         }
+        $diagnostics = Join-Path $stage 'ApologyModules/Diagnostics'
+        New-Item -ItemType Directory -Force -Path $diagnostics | Out-Null
+        $probe = 'Apology-Input-Diagnostics.cmd'
+        if (Test-Path -LiteralPath (Join-Path $diagnostics $probe)) { throw 'Diagnostics probe must come from the release source tree' }
+        Copy-Item -LiteralPath "$root/scripts/$probe" -Destination $diagnostics
         if (!$PrepareOnly) {
             & node.exe "$PSScriptRoot/components.mjs" catalog $stage $Version $public $key
             if ($LASTEXITCODE) { throw 'Component catalog signing failed' }

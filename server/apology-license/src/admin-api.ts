@@ -66,9 +66,24 @@ async function read(req:Request,a:Identity,d:DB,parts:string[],rid:string){let u
  else return notFound();
  return response(data,200,rid)
 }
+import {createDiagnostic,diagnosticsEnabled,getDiagnostic,latestDiagnostic} from "./diagnostics";
+
 export type Mutation={status:number;result:unknown;scope:string;action:string;before:unknown;after:unknown;statements:D1PreparedStatement[];secret:boolean};
 async function prepare(d:DB,e:Env,a:Identity,method:string,parts:string[],o:Obj):Promise<Mutation>{
  const [res,i,op,pcode]=parts,t=now();let base={status:200,secret:false,statements:[] as D1PreparedStatement[],before:null as unknown,after:null as unknown};let stmt=base.statements;
+ if(res==="diagnostics"){
+  if(!diagnosticsEnabled(e))return notFound();
+  if(parts.length===1){
+   exact(o,["activation_id"]);const activation=id(o.activation_id);
+   const outcome=await createDiagnostic(d,activation,uuid());
+   return {...base,status:201,scope:activation,action:"diagnostic.request",result:outcome.record,after:outcome.record,statements:[outcome.statement]};
+  }
+  exact(o,[]);const request=id(i);
+  const row=await first<{activation_id:string;state:string}>(d,"SELECT activation_id,state FROM diagnostic_requests WHERE id=?",request);
+  if(!row)return notFound();if(!["pending","accepted"].includes(row.state))return conflict();
+  const outcome={id:request,state:"cancelled"};
+  return {...base,scope:row.activation_id,action:"diagnostic.cancel",result:outcome,after:outcome,statements:[q(d,"UPDATE diagnostic_requests SET state=\u0027cancelled\u0027 WHERE id=?",request)]};
+ }
  if(res==="customers"&&parts.length===1&&method==="POST"){requireRole(a,"support");exact(o,["reference","email"]);let c:Customer={id:uuid(),reference:reference(o.reference),email:email(o.email),state:"active",revision:1};stmt.push(q(d,"INSERT INTO customers VALUES(?,?,?,?,?)",c.id,c.reference,c.email,c.state,c.revision));return {...base,status:201,scope:c.id,action:"customer.create",result:c,after:{...c,email:null}}}
  if(res==="customers"&&parts.length===2&&method==="PATCH"){requireRole(a,"support");exact(o,["email","state","expected_revision"]);let c=await customer(d,id(i));expected(o,c.revision);if(o.state!=="active"&&o.state!=="disabled")invalid();if(o.state!==c.state)requireRole(a,"owner");let n:Customer={...c,email:email(o.email),state:o.state,revision:c.revision+1};stmt.push(q(d,"UPDATE customers SET email=?,state=?,revision=? WHERE id=?",n.email,n.state,n.revision,c.id));return {...base,scope:c.id,action:"customer.update",result:n,before:{...c,email:null},after:{...n,email:null}}}
  if(res==="licenses"&&parts.length===1&&method==="POST"){requireRole(a,"owner");exact(o,["customer_id","grants"]);let c=await customer(d,id(o.customer_id));if(c.state!=="active")conflict("Customer disabled.");if(!Array.isArray(o.grants)||o.grants.length<1||o.grants.length>2)invalid();let gs=o.grants.map(v=>grantInput(v));if(new Set(gs.map(g=>g.product)).size!==gs.length)invalid();let l:License={id:uuid(),customer_id:c.id,revision:1,created_at:t},key="AP1-"+rand(24);
@@ -81,7 +96,7 @@ async function prepare(d:DB,e:Env,a:Identity,method:string,parts:string[],o:Obj)
  if(res==="policies"&&parts.length===2&&method==="PATCH"){requireRole(a,"owner");exact(o,["min_build","expected_revision"]);let p=product(i),old=await getPolicy(d,p);expected(o,old.revision);let next={...old,min_build:int(o.min_build),revision:old.revision+1};stmt.push(q(d,"UPDATE product_policy SET min_build=?,revision=? WHERE product=?",next.min_build,next.revision,p));return {...base,scope:p,action:"policy.update",result:next,before:old,after:next}}
  return notFound()
 }
-function minimumRole(method:string,parts:string[]):Role{if(method==="GET")return parts[0]==="audit"?"owner":"viewer";if(parts[0]==="customers"||parts[0]==="activations")return "support";return "owner"}
+function minimumRole(method:string,parts:string[]):Role{if(method==="GET")return parts[0]==="audit"?"owner":"viewer";if(parts[0]==="customers"||parts[0]==="activations"||parts[0]==="diagnostics")return "support";return "owner"}
 async function mutate(req:Request,e:Env,a:Identity,d:DB,parts:string[],rid:string){
  const {raw,data}=await readBody(req,16384),{reason:suppliedReason,...o}=obj(data),why=reason(suppliedReason),iid=id(req.headers.get("Idempotency-Key")),path=new URL(req.url).pathname,digest=await hash(bytes(raw));requireRole(a,minimumRole(req.method,parts));
  for(let n=0;n<4;n++){
@@ -99,7 +114,10 @@ export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,asset
  const a=await auth(req,e);actor=a.actor;
  if(assets&&Object.hasOwn(assets,u.pathname)){checkMethod(req,["GET"]);const asset=assets[u.pathname];return new Response(asset.body,{headers:{"Content-Type":asset.type,"Cache-Control":"no-store","X-Request-Id":rid,"Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}})}
  if(!u.pathname.startsWith("/admin/v1/"))return notFound();const parts=u.pathname.slice(10).split("/");if(parts.some(x=>!x))return notFound();let [r,i,op,pc]=parts;let methods:string[]=[];
- if(r==="releases"&&parts.length===1)methods=["GET","POST"];
+ if(r==="diagnostics"&&parts.length===1)methods=["POST"];
+ else if(r==="diagnostics"&&(parts.length===2||i==="device"&&parts.length===3))methods=["GET"];
+ else if(r==="diagnostics"&&op==="cancel"&&parts.length===3)methods=["POST"];
+ else if(r==="releases"&&parts.length===1)methods=["GET","POST"];
  else if(r==="releases"&&i==="control"&&parts.length===2)methods=["GET","PATCH"];
  else if(r==="releases"&&parts.length===2)methods=["PATCH"];
  else if(r==="releases"&&op==="downloads"&&parts.length===3)methods=["GET"];
@@ -110,6 +128,6 @@ export async function handleAdmin(req:Request,e:Env,auth:Auth=authenticate,asset
  else if(r==="licenses"&&op==="rotate-key"&&parts.length===3||r==="activations"&&op==="reset"&&parts.length===3)methods=["POST"];
  else if(r==="licenses"&&op==="grants"&&parts.length===4||r==="policies"&&parts.length===2)methods=["PATCH"];
  else return notFound();
- checkMethod(req,methods);let d=db(e);if(req.method==="GET")return await read(req,a,d,parts,rid);if(u.search)invalid();if(req.headers.get("Origin")!==e.ADMIN_ORIGIN||req.headers.get("X-Apology-CSRF")!=="1")return forbidden();return await mutate(req,e,a,d,parts,rid)
+ checkMethod(req,methods);let d=db(e);if(req.method==="GET"){if(r==="diagnostics"){requireRole(a,"support");if(u.search)invalid();return i==="device"?await latestDiagnostic(d,e,id(op),rid):await getDiagnostic(d,e,id(i),rid)}return await read(req,a,d,parts,rid)}if(u.search)invalid();if(req.headers.get("Origin")!==e.ADMIN_ORIGIN||req.headers.get("X-Apology-CSRF")!=="1")return forbidden();return await mutate(req,e,a,d,parts,rid)
  }catch(err){return errorResponse(err,rid)}finally{console.log(JSON.stringify({request_id:rid,actor:actor??"unauthenticated",method:req.method,area:"admin"}))}
 }

@@ -42,7 +42,7 @@ try {
         "/external:I$sodium", '/external:W0')
     if ($OfflineTests) { $flags += '/DAPOLOGY_SETUP_TESTS' }
     if ($Uninstaller) { $flags += '/DAPOLOGY_UNINSTALLER' }
-    $sources = @('files.cpp','network.cpp','archive.cpp','install.cpp','window.cpp') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    $sources = @('files.cpp','network.cpp','archive.cpp','install.cpp','diagnostics.cpp','window.cpp') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     & cl.exe @flags @sources "$name.res" "/Fe:$name.exe" /link /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /Brepro `
         /MANIFEST:NO /CETCOMPAT /guard:cf /OPT:REF,ICF "$sdk/apology-licensing.lib" `
         bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib user32.lib gdi32.lib gdiplus.lib `

@@ -110,6 +110,9 @@ void apply_repair(const fs::path& target, const Session& session, const std::str
 std::string update_version(const Release& release, const std::string& base);
 void commit_update(const fs::path& target, const fs::path& stage, const std::string& base, const std::string& next, Control& control);
 void apply_update(const fs::path& target, const Session& session, const std::string& base, Control& control);
+int diagnostics(const fs::path& target);
+Handle verify_diagnostic_script(const fs::path& target, const fs::path& relative);
+std::string diagnostic_request(const std::string& action, const std::string& request, const std::string& report);
 void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner,
           const std::optional<LocalPackage>& local = std::nullopt);
 }

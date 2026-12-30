@@ -215,17 +215,18 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
 }
 
 #ifdef APOLOGY_NETWORK_RELEASE
-void start_updater(const fs::path &client)
+void start_updater(const fs::path &client, bool diagnostics = false)
 {
     namespace components = apology::components;
-    const auto updater = client / fs::u8path(components::bootstrap);
+    const auto name = diagnostics ? "ApologyUpdater.exe" : components::bootstrap;
+    const auto updater = client / fs::u8path(name);
     const auto inventory = client / components::wide_filename;
     VerifiedFiles held;
     const auto data = read_small(held.open(inventory), inventory, components::manifest_limit);
     const auto catalog = components::parse({reinterpret_cast<const char*>(data.data()), data.size()}, release_key);
-    const auto& expected = catalog.files.at(components::bootstrap);
+    const auto& expected = catalog.files.at(name);
     verify_file(held.open(updater), updater, Json{{"bytes", expected.bytes}, {"sha256", expected.sha256}});
-    auto command = L"\"" + updater.wstring() + L"\" --boot-ota";
+    auto command = L"\"" + updater.wstring() + (diagnostics ? L"\" --diagnostics" : L"\" --boot-ota");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -233,6 +234,7 @@ void start_updater(const fs::path &client)
         client.c_str(), &startup, &process))
         throw LaunchError{ L"Windows не удалось открыть обновление Apology." };
     CloseHandle(process.hThread);
+    if (diagnostics) WaitForSingleObject(process.hProcess, INFINITE);
     CloseHandle(process.hProcess);
 }
 #endif
@@ -263,13 +265,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     const bool verify_only = args == L"--verify-only";
 #ifdef APOLOGY_NETWORK_RELEASE
     const bool updates = args == L"--updates";
+    const bool diagnostics = args == L"--diagnostics";
 #else
     const bool updates = false;
+    const bool diagnostics = false;
 #endif
     std::wstring error;
     try
     {
-        if (!args.empty() && !verify_only && !updates)
+        if (!args.empty() && !verify_only && !updates && !diagnostics)
             throw LaunchError{ L"Неподдерживаемые аргументы запуска Apology." };
         if (sodium_init() < 0)
             throw LaunchError{ L"Не удалось инициализировать проверку подписи." };
@@ -285,10 +289,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
         const bool pending = GetFileAttributesW(journal.c_str()) != INVALID_FILE_ATTRIBUTES;
         if (pending && verify_only)
             throw LaunchError{ L"Ожидается восстановление незавершённого обновления Apology." };
+        if (diagnostics) {
+            if (pending) throw LaunchError{ L"Сначала восстановите прерванное обновление Apology." };
+            start_updater(client, true);
+            return 0;
+        }
         if (updates || pending) {
             start_updater(client);
             return 0;
         }
+        if (GetFileAttributesW((client / L".apology-setup/system-readiness-pending").c_str()) != INVALID_FILE_ATTRIBUTES)
+            throw LaunchError{ L"Завершите проверку системных компонентов в мастере установки Apology." };
 #endif
         verify_release(client, reshade_root(), held);
         if (!verify_only)

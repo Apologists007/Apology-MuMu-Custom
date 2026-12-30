@@ -29,6 +29,8 @@ public:
     virtual const std::string& challenge_id() const = 0;
     virtual std::string session_proof(const std::optional<std::string>& version) const = 0;
     virtual DownloadHeaders archive_proof(const std::string& range) const = 0;
+    virtual std::string diagnostics_proof(const std::string& action, const std::string& request,
+                                          const std::string& report) const = 0;
     virtual std::int64_t server_time() const = 0;
 };
 
