@@ -103,6 +103,16 @@ static std::string_view get_localized_annotation(T &object, const std::string_vi
 static const ImVec4 COLOR_RED = ImColor(240, 100, 100);
 static const ImVec4 COLOR_YELLOW = ImColor(204, 204, 0);
 
+#ifdef _WIN32
+#include <windows.h>
+static std::filesystem::path windows_font(const wchar_t *name)
+{
+    wchar_t path[MAX_PATH]{};
+    const UINT length = GetWindowsDirectoryW(path, ARRAYSIZE(path));
+    return length && length < ARRAYSIZE(path) ? std::filesystem::path(path) / L"Fonts" / name : std::filesystem::path{};
+}
+#endif
+
 void reshade::runtime::init_gui()
 {
 	// Default shortcut: Home
@@ -188,20 +198,20 @@ void reshade::runtime::build_font_atlas()
 		{
 			ImFontConfig heading;
 			ImFormatString(heading.Name, sizeof(heading.Name), "Apology heading");
-			std::filesystem::path path = L"C:/Windows/Fonts/georgiab.ttf";
+			std::filesystem::path path = windows_font(L"georgiab.ttf");
 			add_font_from_file(path, &heading, ec);
 		}
 		if (!present("Apology text"))
 		{
 			ImFontConfig body;
 			ImFormatString(body.Name, sizeof(body.Name), "Apology text");
-			std::filesystem::path path = _font_path.empty() ? L"C:/Windows/Fonts/segoeui.ttf" : _font_path;
+			std::filesystem::path path = _font_path.empty() ? windows_font(L"segoeui.ttf") : _font_path;
 			add_font_from_file(path, &body, ec);
 			body.MergeMode = true;
 			body.PixelSnapH = true;
 			if (!_font_path.empty())
 			{
-				path = L"C:/Windows/Fonts/segoeui.ttf";
+				path = windows_font(L"segoeui.ttf");
 				add_font_from_file(path, &body, ec);
 			}
 			atlas->AddFontFromMemoryCompressedBase85TTF(FONT_ICON_BUFFER_NAME_FK, 0.0f, &body);
@@ -240,22 +250,22 @@ void reshade::runtime::build_font_atlas()
 		language.compare(0, 2, "th") == 0)
 	{
 		// Microsoft Sans Serif
-		_default_font_path = L"C:\\Windows\\Fonts\\segoeui.ttf";
+		_default_font_path = windows_font(L"segoeui.ttf");
 	}
 	else
 	if (language.compare(0, 2, "ja") == 0)
 	{
 		// Morisawa BIZ UDGothic Regular, available since Windows 10 October 2018 Update (1809) Build 17763.1
-		_default_font_path = L"C:\\Windows\\Fonts\\BIZ-UDGothicR.ttc";
+		_default_font_path = windows_font(L"BIZ-UDGothicR.ttc");
 		// Fall back to MS Gothic if it does not exist
 		if (!std::filesystem::exists(_default_font_path, ec))
-			_default_font_path = L"C:\\Windows\\Fonts\\msgothic.ttc";
+			_default_font_path = windows_font(L"msgothic.ttc");
 	}
 	else
 	if (language.compare(0, 2, "ko") == 0)
 	{
 		// Malgun Gothic
-		_default_font_path = L"C:\\Windows\\Fonts\\malgun.ttf";
+		_default_font_path = windows_font(L"malgun.ttf");
 	}
 	else
 	if (language.compare(0, 2, "zh") == 0)
@@ -264,19 +274,19 @@ void reshade::runtime::build_font_atlas()
 		if (language.find("HK") == std::string::npos && language.find("TW") == std::string::npos && language.find("Hant") == std::string::npos)
 		{
 			// Microsoft YaHei
-			_default_font_path = L"C:\\Windows\\Fonts\\msyh.ttc";
+			_default_font_path = windows_font(L"msyh.ttc");
 			// Fall back to SimSun if it does not exist
 			if (!std::filesystem::exists(_default_font_path, ec))
-				_default_font_path = L"C:\\Windows\\Fonts\\simsun.ttc";
+				_default_font_path = windows_font(L"simsun.ttc");
 		}
 		// Traditional Chinese (zh-HK, zh-TW, zh-Hant, ...)
 		else
 		{
 			// Microsoft JhengHei
-			_default_font_path = L"C:\\Windows\\Fonts\\msjh.ttc";
+			_default_font_path = windows_font(L"msjh.ttc");
 			// Fall back to MingLiU if it does not exist
 			if (!std::filesystem::exists(_default_font_path, ec))
-				_default_font_path = L"C:\\Windows\\Fonts\\mingliu.ttc";
+				_default_font_path = windows_font(L"mingliu.ttc");
 		}
 	}
 #endif

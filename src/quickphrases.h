@@ -1,5 +1,7 @@
 #pragma once
 
+#include "defaults_path.h"
+
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
@@ -245,7 +247,7 @@ public:
         status->setTextFormat(Qt::PlainText);
         status->setText(hotkeyProblem.isEmpty() ? lastAction : hotkeyProblem);
         if (options.profiles.isEmpty()) {
-            status->setText(QStringLiteral("Наборы не найдены рядом с toolza.exe в so2_spammer/dist."));
+            status->setText(QStringLiteral("Не найдены установленные наборы фраз Spammer."));
             layout->addWidget(status);
             layout->addStretch();
             return pane;
@@ -476,11 +478,18 @@ private:
     }
 
     void loadOptions(const QSettings &settings) {
-        const QDir source(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)+"/so2_spammer/dist");
+        const QDir legacy(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)+"/so2_spammer/dist");
+        const QDir installed(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/Apology/Spammer");
+        const QDir shipped(defaultAsset("Spammer"));
+        QDir source = shipped;
+        if (QFileInfo::exists(installed.filePath("config.json"))) source = installed;
+        if (QFileInfo::exists(legacy.filePath("config.json"))) source = legacy;
         const auto root=source.canonicalPath();
         if (root.isEmpty()) return;
         const auto defaults=readJson(source.filePath("config.json")).object();
-        const auto saved=QJsonDocument::fromJson(settings.value("toolza/options").toByteArray()).object();
+        const auto stored=settings.value("toolza/options");
+        const auto saved=stored.metaType().id()==QMetaType::QVariantMap
+            ? QJsonObject::fromVariantMap(stored.toMap()) : QJsonDocument::fromJson(stored.toByteArray()).object();
         auto config=defaults;
         for (auto it=saved.constBegin();it!=saved.constEnd();++it) config.insert(it.key(),it.value());
 
@@ -497,7 +506,7 @@ private:
             options.repeatMax=qBound(options.repeatMin,limits[1].toInt(1500),3600000);
         }
         options.hold=qBound(0,config.value("key_hold_ms").toInt(20),60000);
-        options.stop=saved.value("quit_hotkey").toString();
+        options.stop=config.value("quit_hotkey").toString();
         options.window=config.value("only_when_window_contains").toString();
         options.hook=config.value("hotkey_mode").toString()=="hook";
         options.typeText=config.value("input_method").toString()=="type";
@@ -513,12 +522,19 @@ private:
             const auto custom=overrides.value(QDir(root).relativeFilePath(file)).toObject();
             options.profiles.append(Profile{name,file,
                 custom.value("once").toString(settings.value(key+"copy",cfg.value("once").toString()).toString()),
-                custom.value("repeat").toString(),
+                custom.value("repeat").toString(cfg.value("spam").toString()),
                 custom.value("reset").toString(settings.value(key+"reset",cfg.value("reset").toString()).toString()),
                 custom.value("extra_key").toString(cfg.value("extra_key").toString()),
                 custom.value("order").toString(cfg.value("order").toString())=="sequential"});
         }
         sourceRoot=root;
+    }
+
+    QString statePath(const Profile &profile) const {
+        if (sourceRoot != QDir(defaultAsset("Spammer")).canonicalPath()) return profile.file + ".state";
+        const auto directory = QFileInfo(profileFile()).absolutePath() + "/SpammerState";
+        QDir().mkpath(directory);
+        return QDir(directory).filePath(QFileInfo(profile.file).fileName() + ".state");
     }
 
     bool setEnabled(bool value) {
@@ -831,8 +847,8 @@ private:
             return;
         case Action::Reset: {
             const auto &profile=options.profiles[binding.profile];
-            if (sending && pendingFile==profile.file+".state") cancelSend();
-            if (writeState(profile.file+".state",QJsonObject{{"order",orderName(profile)}}))
+            if (sending && pendingFile==statePath(profile)) cancelSend();
+            if (writeState(statePath(profile),QJsonObject{{"order",orderName(profile)}}))
                 lastAction=QStringLiteral("Порядок сброшен · %1").arg(profile.name);
             return;
         }
@@ -866,7 +882,7 @@ private:
     bool startPhrase(qsizetype index,ApologyHotkey trigger) {
         const auto &profile=options.profiles[index];
         const auto order=orderName(profile);
-        const auto stateFile=profile.file+".state";
+        const auto stateFile=statePath(profile);
         auto state=readJson(stateFile).object();
         if (state.value("order").toString()!=order) state={};
 

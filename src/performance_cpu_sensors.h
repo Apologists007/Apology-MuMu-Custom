@@ -1,5 +1,7 @@
 #pragma once
 
+#include "defaults_path.h"
+
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -115,7 +117,9 @@ private:
     void start() {
         restart.start();
         reason.clear();
-        const auto root=QCoreApplication::applicationDirPath()+"/hardware-monitor";
+        auto root=QCoreApplication::applicationDirPath()+"/hardware-monitor";
+        if (!QFileInfo::exists(root+"/ApologySensors.dll") && verifyDefaultFiles("hardware-monitor/"))
+            root=defaultAsset("hardware-monitor");
         const auto dll=root+"/ApologySensors.dll";
         auto dotnet=root+QStringLiteral("/dotnet/dotnet.exe");
         if (!QFileInfo(dotnet).isFile()) {

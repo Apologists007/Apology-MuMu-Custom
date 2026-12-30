@@ -1,5 +1,7 @@
 #pragma once
 
+#include "defaults_path.h"
+
 #include <QAction>
 #include <QActionEvent>
 #include <QCheckBox>
@@ -58,7 +60,7 @@ public:
         reloadBackground();
         const auto directory = backgroundDirectory();
         settingsWallpaper.setPaths({directory + "/settings.png", directory + "/settings.jpg",
-                                    directory + "/settings.webp"});
+                                    directory + "/settings.webp", defaultAsset("backgrounds/settings.png")});
     }
 
     bool handle(QWidget *widget, QEvent *event) {
@@ -532,7 +534,9 @@ private:
     static QStringList presetPaths(int index, bool compact, bool thumbnail = false) {
         static const QStringList names{"", "Fallen-Angel", "Fenrir", "Memento-Mori", "Cathedral", "Shinto"};
         if (index < 1 || index > 5) return {};
-        return wallpaperPresetPaths(backgroundDirectory(), names.at(index), compact, thumbnail);
+        auto paths = wallpaperPresetPaths(backgroundDirectory(), names.at(index), compact, thumbnail);
+        paths.append(wallpaperPresetPaths(defaultAsset("backgrounds"), names.at(index), compact, thumbnail));
+        return paths;
     }
 
     static QImage readPreset(int index, bool compact, int limit) {
@@ -542,6 +546,8 @@ private:
     void reloadBackground() {
         auto wide = presetPaths(backdrop, false);
         if (backdrop) wide.append(backgroundPath(backdrop));
+        if (backdrop >= 1 && backdrop <= 5)
+            wide.append(defaultAsset("backgrounds/" + QFileInfo(backgroundPath(backdrop)).fileName()));
         background.setPaths(wide);
         compactBackground.setPaths(presetPaths(backdrop, true));
         homeFrame.clear();

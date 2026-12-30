@@ -157,14 +157,12 @@ Release verify_manifest(const Json& session)
 }
 }
 
-#ifdef APOLOGY_SETUP_TESTS
-Release audit_manifest(const std::string& token)
+Release package_manifest(const std::string& token)
 {
     const auto envelope = protocol::envelope(token, "apology-release-v1", 16384);
     const auto claims = protocol::parse({reinterpret_cast<const char*>(envelope.payload.data()), envelope.payload.size()}, 4096);
     return verify_manifest(Json{{"manifest", token}, {"version", claims.at("version")}});
 }
-#endif
 
 Client license_client()
 {
@@ -185,6 +183,14 @@ void confirm_license(Client& license, Control& control)
     if (result.status != sdk::Status::allowed || !result.online_verified || !(result.features & sdk::feature_bit(sdk::Feature::core)))
         throw Error{license_error(result)};
     control.checkpoint();
+}
+
+void activate_local_package(Client& license, std::optional<std::string> key, Control& control)
+{
+    control.checkpoint();
+    const auto result = license.authorize_download(std::move(key)).get();
+    if (result.status != sdk::Status::allowed || !result.online_verified || !result.download)
+        throw Error{license_error(result)};
 }
 
 Session authorize(Client& license, std::optional<std::string> key, Control& control, const std::optional<std::string>& version)
@@ -218,7 +224,8 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
                 L"Сервер вернул неподдерживаемый ответ.");
             const auto session = protocol::parse(http.body(), 16384);
             protocol::fields(session, {"session_id", "expires_at", "version", "manifest", "max_range_bytes"});
-            require(protocol::id(session.at("session_id")) == grant->challenge_id() && (!version || ota_lookup || session.at("version") == *version),
+            require(protocol::id(session.at("session_id")) == grant->challenge_id() &&
+                (!version || ota_lookup || *version == "0.0.0-full2" || session.at("version") == *version),
                 L"Получен ответ для другой сессии загрузки.");
             const auto expires = protocol::integer(session.at("expires_at"), grant->server_time() + 1, grant->server_time() + 930);
             const auto block = static_cast<Count>(protocol::integer(session.at("max_range_bytes"), 1, 32 * 1024 * 1024));

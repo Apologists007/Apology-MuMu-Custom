@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$HardwareMonitor, [string]$Obfuscator, [string]$ProductionLicenseConfig)
+param([switch]$HardwareMonitor, [string]$Obfuscator, [string]$ProductionLicenseConfig, [string]$DefaultsInventory)
 
 $ErrorActionPreference = 'Stop'
 & "$PSScriptRoot/capture/build-capture.ps1" -WorkerOnly -Obfuscator $Obfuscator -ProductionLicenseConfig $ProductionLicenseConfig
@@ -8,6 +8,11 @@ $ErrorActionPreference = 'Stop'
 Set-ApologyBuildEnvironment -Qt
 $out = Join-Path $PSScriptRoot 'build'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+$defaultsDigest = if ($DefaultsInventory) { (Get-FileHash -LiteralPath $DefaultsInventory).Hash.ToLowerInvariant() } else { '' }
+@"
+#pragma once
+inline constexpr char apologyDefaultsSha256[] = "$defaultsDigest";
+"@ | Set-Content -LiteralPath "$out/apology_defaults_digest.h" -Encoding ascii
 $worker = Get-Item -LiteralPath "$out/capture/ApologyCapture.exe"
 $workerHash = (Get-FileHash -LiteralPath $worker.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 @"

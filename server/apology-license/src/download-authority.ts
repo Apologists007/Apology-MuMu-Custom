@@ -33,11 +33,25 @@ async function openSession(req: Request, e: Env, d: DB, rid: string) {
  if (decision.decision !== "allow" || decision.offline_until <= now()) return onlineRequired();
  const control = await first<{enabled: number}>(d, "SELECT enabled FROM release_control WHERE id=1");
  const base = version && /^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}-ota$/.test(version) ? version.slice(0, -4) : null;
- const release = await first<Release>(d, `SELECT r.* FROM releases r JOIN release_control k ON k.id=1
-  WHERE r.state='published' AND ${releaseAccess("?")} AND
-    ((? IS NULL AND instr(r.version,'-ota.')=0) OR r.version=? OR
-     (? IS NOT NULL AND r.version GLOB ('[0-9]*-ota.' || ?)))
-  ORDER BY r.published_at DESC,r.id DESC LIMIT 1`, online.license_id, version, version, base, base);
+ const parts = base?.split(".").map(Number) ?? [0,0,0];
+ const release = await first<Release>(d, `WITH eligible AS (
+  SELECT r.*, CAST(r.version AS INTEGER) AS major, substr(r.version,instr(r.version,'.')+1) AS rest
+  FROM releases r JOIN release_control k ON k.id=1
+  WHERE r.state='published' AND ${releaseAccess("?")} AND (
+   (? IS NULL AND instr(r.version,'-ota.')=0 AND r.version NOT GLOB '*-repair') OR r.version=? OR
+   (?='0.0.0-full2' AND instr(r.version,'-')=0) OR
+   (? IS NOT NULL AND r.version GLOB ('[0-9]*-ota.' || ?))
+  )
+ ), numbered AS (
+  SELECT *, CAST(rest AS INTEGER) AS minor, CAST(substr(rest,instr(rest,'.')+1) AS INTEGER) AS patch
+  FROM eligible
+ )
+ SELECT * FROM numbered WHERE
+   (? IS NOT NULL OR (major,minor,patch)<(102,0,6)) AND
+   (? IS NULL OR (major,minor,patch)>(?,?,?))
+ ORDER BY (CASE WHEN ? IS NULL THEN published_at ELSE 0 END) DESC,
+   major DESC,minor DESC,patch DESC,published_at DESC,id DESC LIMIT 1`,
+  online.license_id, version, version, version, base, base, version, base, ...parts, version);
  if (!release && !control?.enabled) return disabled();
  await prove(online.device_key, o.proof, ["APOLOGY-DOWNLOAD-SESSION-V1", e.AUD, challenge, version ?? "-"]);
  if (!release) return notFound();

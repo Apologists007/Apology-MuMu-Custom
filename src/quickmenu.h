@@ -1,5 +1,7 @@
 #pragma once
 
+#include "defaults_path.h"
+
 #include <QAbstractNativeEventFilter>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
@@ -99,7 +101,8 @@ public:
         rgb = settings.value("appearance/rgb",false).toBool();
         speed = qBound(1,settings.value("appearance/speed",32).toInt(),100);
         glow = qBound(0,settings.value("appearance/glow",28).toInt(),100);
-        image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg"});
+        image.setPaths({QFileInfo(profileFile()).absolutePath()+"/backgrounds/quick-menu.jpg",
+                        defaultAsset("backgrounds/quick-menu.jpg")});
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(18,14,18,14);
         layout->setSpacing(10);

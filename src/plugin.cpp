@@ -11,6 +11,8 @@
 
 #include "panel.h"
 #include "sensitivity.h"
+#include "standoff_defaults.h"
+#include "android_setup.h"
 #include "appearance.h"
 #include "quickmenu.h"
 #include "cpu_optimization.h"
@@ -21,6 +23,7 @@ class ResolutionEvents final : public QObject {
 public:
     ResolutionEvents(ApologyLicense &license, ApologyAppearance &appearance)
         : license(license), appearance(appearance) {
+        (new TrainingInstall(this))->start();
         quick.reticleLayer.nativeOff=[this] {
             return crosshair.matches(QJsonObject{{"Enabled",false}})==1;
         };
@@ -118,6 +121,7 @@ public:
     LicenseEvents() : appearance(this), license(this) {
         license.changed=[this] {
             if (!core && license.allows(ApologyLicense::Feature::core)) {
+                initializeStandoffControls();
                 core=std::make_unique<ResolutionEvents>(license,appearance);
                 core->applyRights();
                 qApp->installEventFilter(core.get());

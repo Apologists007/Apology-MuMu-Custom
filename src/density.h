@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QIntValidator>
+#include "android_setup.h"
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTimer>
@@ -91,10 +92,11 @@ private:
     }
 
     void startAdb(int value = 0) {
-        QStringList args{"-s", "127.0.0.1:16673", "shell", "wm", "density"};
+        const auto connection = AndroidConnection::current();
+        if (connection.serial.isEmpty()) { failed(); return; }
+        QStringList args{"-s", connection.serial, "shell", "wm", "density"};
         if (value) args.append(QString::number(value));
-        const auto programFiles = qEnvironmentVariable("ProgramFiles");
-        adb.start(programFiles + "/XANTARES/XANTARESRuntime/nx_main/adb.exe", args);
+        adb.start(connection.adb, args);
     }
 
     QProcess adb;
