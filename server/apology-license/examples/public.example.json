@@ -1,0 +1,54 @@
+{
+  "compatibility_date": "2025-11-13",
+  "workers_dev": true,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "apology-staging",
+      "database_id": "YOUR-D1-DATABASE-ID",
+      "migrations_dir": "../migrations"
+    }
+  ],
+  "name": "apology-license-staging",
+  "main": "../dist/public.js",
+  "vars": {
+    "AUD": "apology.license.staging",
+    "ROOT_KID": "root-staging-01",
+    "ROOT_PUBLIC": "YOUR-ROOT-PUBLIC",
+    "LEASE_KID": "lic-staging-01",
+    "KEYSET": "YOUR-KEYSET",
+    "PEPPER_ID": "pepper-staging-01"
+  },
+  "ratelimits": [
+    {
+      "name": "IP_LIMIT",
+      "namespace_id": "4201",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "DEVICE_LIMIT",
+      "namespace_id": "4202",
+      "simple": {
+        "limit": 10,
+        "period": 60
+      }
+    },
+    {
+      "name": "KEY_LIMIT",
+      "namespace_id": "4203",
+      "simple": {
+        "limit": 6,
+        "period": 60
+      }
+    }
+  ],
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  }
+}

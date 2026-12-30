@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCheckBox>
+#include <QCryptographicHash>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDateTime>
@@ -21,6 +22,8 @@
 #include <QUrl>
 #include <QUuid>
 #include <functional>
+#include "gothic_style.h"
+#include "apology_capture_digest.h"
 
 namespace apology_capture {
 
@@ -40,6 +43,7 @@ public:
         process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
             args->flags|=CREATE_NO_WINDOW;
         });
+        connect(&process,&QProcess::started,this,[this] { releaseWorkerImage(); });
         connect(&process,&QProcess::readyReadStandardOutput,this,[this] {readWorker();});
         connect(&process,&QProcess::readyReadStandardError,this,[this] {
             diagnostic=(diagnostic+process.readAllStandardError()).right(2048);
@@ -48,6 +52,8 @@ public:
             readWorker();
             diagnostic=(diagnostic+process.readAllStandardError()).right(2048);
             if (status==QProcess::CrashExit) message=emergency.isEmpty() ? tr("Процесс записи завершился аварийно.") : emergency;
+            else if (code==13 && QFileInfo::exists(output))
+                message=tr("Разрешение на запись истекло. Сохранено: %1").arg(QFileInfo(output).fileName());
             else if (code==0 || (code==10 && QFileInfo::exists(output)))
                 message=(code==10 ? tr("Игровая область изменилась. Сохранено: %1") : tr("Сохранено: %1"))
                     .arg(QFileInfo(output).fileName());
@@ -71,12 +77,19 @@ public:
         connect(&clock,&QTimer::timeout,this,[this] {refresh();});
     }
 
-    ~Controller() override {shutdown();}
+    ~Controller() override {shutdown(); releaseWorkerImage();}
 
     QKeySequence bind() const {return shortcut;}
     void normalizeBind(bool valid) {if (!valid) shortcut=QKeySequence(Qt::Key_F9);}
 
+    void setLicensed(bool allowed) {
+        licensed=allowed;
+        if (!licensed) stop();
+        refresh();
+    }
+
     bool start(QWidget *main) {
+        if (!licensed) return fail(tr("Лицензия не включает запись."));
         if (state!=Idle) return false;
         diagnostic.clear();
         HWND root=reinterpret_cast<HWND>(main->effectiveWinId());
@@ -94,11 +107,15 @@ public:
         if (!QDir().mkpath(folder)) return fail(tr("Не удалось создать папку для записей."));
         const auto helper=QCoreApplication::applicationDirPath()+"/generic/ApologyCapture.exe";
         if (!QFileInfo::exists(helper)) return fail(tr("Не найден ApologyCapture.exe."));
+        if (!verifyWorkerImage(helper)) return fail(tr("ApologyCapture.exe не соответствует этой сборке Apology."));
 
         const QString token=QUuid::createUuid().toString(QUuid::WithoutBraces);
         const QString eventName="Local\\ApologyCapture-"+token;
         stopEvent=CreateEventW(nullptr,TRUE,FALSE,reinterpret_cast<LPCWSTR>(eventName.utf16()));
-        if (!stopEvent) return fail(tr("Не удалось подготовить остановку записи."));
+        if (!stopEvent) {
+            releaseWorkerImage();
+            return fail(tr("Не удалось подготовить остановку записи."));
+        }
 
         const QString stamp=QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss-zzz");
         output=QDir(folder).absoluteFilePath("Apology_"+stamp+".mp4");
@@ -113,7 +130,7 @@ public:
         process.setArguments({QString::number(quintptr(root),16),QString::number(quintptr(canvas),16),
             QString::number(GetCurrentProcessId()),eventName,QString::number(fps),QString::number(resolution),
             QString::number(bitrate),audio ? "1" : "0",QDir::toNativeSeparators(output)});
-        watchdog.start(15000);
+        watchdog.start(45000);
         process.start();
         refresh();
         return true;
@@ -156,6 +173,7 @@ public:
         auto *controls=new QHBoxLayout;
         startButton=new QPushButton(pane);
         startButton->setObjectName("CaptureToggle");
+        startButton->setProperty("accent", true);
         bindButton=new QPushButton(pane);
         bindButton->setObjectName("CaptureBind");
         bindButton->setToolTip(tr("Изменить бинд записи"));
@@ -186,6 +204,7 @@ public:
         bits->setValue(bitrate);
         auto *sound=new QCheckBox(tr("Запись звука игры"),pane);
         sound->setObjectName("CaptureAudio");
+        sound->setProperty("apologySwitch", true);
         sound->setChecked(audio);
         form->addRow(tr("FPS"),rate);
         form->addRow(tr("Разрешение"),size);
@@ -224,7 +243,8 @@ public:
         connect(choose,&QPushButton::clicked,pane,[this,pane,modal=std::move(modal)] {
             modal(true);
             const QString initial=QDir(folder).exists() ? folder : QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial);
+            const QString selected=QFileDialog::getExistingDirectory(pane,tr("Папка для записей"),initial,
+                QFileDialog::ShowDirsOnly|QFileDialog::DontUseNativeDialog);
             if (!selected.isEmpty()) save("folder",folder=selected);
             modal(false);
             refresh();
@@ -244,6 +264,36 @@ public:
     }
 
 private:
+    bool licensed=false;
+    HANDLE workerImage=INVALID_HANDLE_VALUE;
+
+    void releaseWorkerImage() {
+        if (workerImage == INVALID_HANDLE_VALUE) return;
+        CloseHandle(workerImage);
+        workerImage=INVALID_HANDLE_VALUE;
+    }
+
+    bool verifyWorkerImage(const QString &path) {
+        const auto native=QDir::toNativeSeparators(path);
+        workerImage=CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),GENERIC_READ,FILE_SHARE_READ,
+            nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+        if (workerImage == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER size{};
+        if (GetFileSizeEx(workerImage,&size) && size.QuadPart == apologyCaptureBytes) {
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            char buffer[16384];
+            DWORD count=0;
+            while (ReadFile(workerImage,buffer,sizeof(buffer),&count,nullptr)) {
+                if (!count) {
+                    if (hash.result().toHex() == apologyCaptureSha256) return true;
+                    break;
+                }
+                hash.addData(QByteArrayView(buffer,count));
+            }
+        }
+        releaseWorkerImage();
+        return false;
+    }
     enum State { Idle, Starting, Recording, Stopping };
 
     void save(const QString &key,const QVariant &value) {
@@ -267,6 +317,7 @@ private:
         case 9: return tr("Запись остановлена до первого кадра.");
         case 10: return tr("Игровая область изменилась до первого кадра.");
         case 11: return tr("Кодировщик прервал запись.");
+        case 13: return tr("Доступ к записи не подтверждён. Проверьте интернет и лицензию Apology, затем повторите запуск записи.");
         case 12: return tr("Не удалось завершить MP4. Проверьте папку записей.");
         default: return tr("Не удалось запустить запись.");
         }
@@ -291,6 +342,7 @@ private:
             .arg((seconds/60)%60,2,10,QChar('0')).arg(seconds%60,2,10,QChar('0'));
     }
     void reset() {
+        releaseWorkerImage();
         if (stopEvent) CloseHandle(stopEvent);
         stopEvent=nullptr;
         state=Idle;
@@ -332,7 +384,7 @@ private:
             indicator->setAttribute(Qt::WA_ShowWithoutActivating);
             indicator->setAttribute(Qt::WA_TransparentForMouseEvents);
             indicator->setStyleSheet("QLabel { color:#ffb4b4; background:#231b22; padding:5px 9px;"
-                                     " border:1px solid #8f3848; border-radius:5px; }");
+                                     " border:1px solid #8f3848; border-radius:0; }");
             SetWindowDisplayAffinity(reinterpret_cast<HWND>(indicator->winId()),WDA_EXCLUDEFROMCAPTURE);
         }
         if (indicator) {

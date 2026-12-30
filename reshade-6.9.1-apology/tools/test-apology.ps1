@@ -1,3 +1,5 @@
+param([switch]$Extras)
+
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $source
@@ -7,6 +9,14 @@ $testRoot=Join-Path "$source\.build" ("smoke-"+[guid]::NewGuid().ToString('N').S
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 & cl.exe /nologo /std:c++17 /DIMGUI_DISABLE_OBSOLETE_FUNCTIONS /DIMGUI_DISABLE_FILE_FUNCTIONS /DIMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS /EHsc /MT /utf-8 /Iinclude /Ideps/imgui /Ideps/glad/target/include "/Fo:$testRoot\smoke.obj" "/Fe:$testRoot\smoke.exe" tools/apology-smoke.cpp user32.lib gdi32.lib opengl32.lib advapi32.lib
 if($LASTEXITCODE){throw 'Smoke compilation failed'}
+$testExe="$testRoot\smoke.exe"
+if ($Extras) {
+    # Exercise Apology renderer detection in an isolated directory.
+    $renderer = Join-Path $testRoot 'Apology/Client'
+    New-Item -ItemType Directory -Path $renderer | Out-Null
+    Copy-Item -LiteralPath $testExe -Destination (Join-Path $renderer 'HD-Player.exe')
+    $testExe=Join-Path $renderer 'HD-Player.exe'
+}
 foreach($api in 'opengl','vulkan'){
  $stage=Join-Path $testRoot $api
  New-Item -ItemType Directory -Path $stage | Out-Null
@@ -59,13 +69,15 @@ technique ApologySmoke
      New-ItemProperty -LiteralPath $registration -Name $manifest -Value 0 -PropertyType DWord | Out-Null
      $registered=$true
    }
-   $test=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}"' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
+   $mode = if ($Extras) { '' } else { 'stock' }
+   $test=Start-Process -FilePath $testExe -ArgumentList ('"{0}" "{1}" {2}' -f "$stage\ReShade64.dll",$api,$mode) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
    if(!$test.WaitForExit(22000)){
      Stop-Process -Id $test.Id
      throw "$api smoke timed out. See $stage"
    }
    Get-Content "$stage\stdout.log","$stage\stderr.log"
-   if($test.ExitCode){throw "$api smoke failed. See $stage"}
+   if($test.ExitCode){throw "$api smoke exited with $($test.ExitCode). See $stage"}
+   if (!$Extras) { continue }
    foreach ($file in 'Imported.ini','NeedsPack.ini') {
      if ((Get-FileHash -LiteralPath "$stage\$file").Hash -ne (Get-FileHash -LiteralPath "$stage\Apology-Presets\$file").Hash) {
        throw "$api imported preset differs from the source. See $stage"
@@ -74,7 +86,7 @@ technique ApologySmoke
    if (!(Select-String -LiteralPath "$stage\ReShade.ini" -Pattern '^KeyOverlay=121,0,0,0$' -Quiet)) {
      throw "$api did not persist F10. See $stage"
    }
-   $restarted=Start-Process -FilePath "$testRoot\smoke.exe" -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
+   $restarted=Start-Process -FilePath $testExe -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
    if(!$restarted.WaitForExit(22000)){
      Stop-Process -Id $restarted.Id
      throw "$api restart smoke timed out. See $stage"

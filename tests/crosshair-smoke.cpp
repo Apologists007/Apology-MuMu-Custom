@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <cstdio>
+#include "../src/profile_path.h"
 
 class DialogAnswer : public QObject {
 public:
@@ -42,9 +43,7 @@ int main(int argc, char **argv) {
     const auto config = QJsonDocument::fromJson(payload).object();
     if (!config.contains("Color") || !config.value("Thickness").isDouble()) return 1;
 
-    const auto profilePath = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                           + "/XantaresSettingsLab/profiles.ini";
-    QSettings settings(profilePath, QSettings::IniFormat);
+    QSettings settings(profileFile(), QSettings::IniFormat);
     const auto previous = settings.value("crosshairs");
     struct Restore {
         QSettings &settings;
@@ -92,7 +91,7 @@ int main(int argc, char **argv) {
     page.show();
     app.processEvents();
 
-    auto *gallery = content->findChild<QWidget *>("XanCrosshairProfiles");
+    auto *gallery = content->findChild<QWidget *>("ApologyCrosshairProfiles");
     if (!gallery || !gallery->isVisible() || editor->isVisible()) return 2;
     auto *add = gallery->findChild<QPushButton *>("AddCrosshairProfile");
     auto *back = gallery->findChild<QPushButton *>("BackToCrosshairGallery");
@@ -150,7 +149,7 @@ int main(int argc, char **argv) {
     if (!add->isVisible() || editor->isVisible()) return 12;
     page.resize(360, 420);
     app.processEvents();
-    const auto galleries = content->findChildren<QWidget *>("XanCrosshairProfiles");
+    const auto galleries = content->findChildren<QWidget *>("ApologyCrosshairProfiles");
     if (galleries.size()!=1 || visibleTools("ApplyCrosshairProfile").size()!=4) return 13;
     puts("OK: gallery by default, apply through native controls, open editor, save, delete, back and reopen.");
     return 0;

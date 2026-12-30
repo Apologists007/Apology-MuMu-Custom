@@ -8,6 +8,7 @@
 #include "reshade_api.hpp"
 #include "state_block.hpp"
 #include "imgui_code_editor.hpp"
+#include <future>
 #include <atomic>
 #include <thread>
 #include <chrono>
@@ -38,6 +39,9 @@ namespace reshade
 		bool on_init();
 		void on_reset();
 		void on_present();
+#if APOLOGY_FRAME_GENERATION && RESHADE_GUI
+		bool overlay_visible() const { return _show_overlay; }
+#endif
 		bool suspend_vulkan_swapchain();
 		bool resume_vulkan_swapchain();
 
@@ -491,6 +495,7 @@ namespace reshade
 		std::string _apology_status;
 		char _apology_name[128] = {};
 		std::chrono::steady_clock::time_point _apology_capture_after;
+		std::future<bool> _apology_thumbnail_write;
 		int _apology_theme = -1, _apology_rgb = -1, _apology_preset_action = 0;
 		float _apology_custom[3] = { 0.73f, 0.76f, 0.83f };
 		bool _apology_open = false, _apology_only_favourites = false, _apology_only_active = false;

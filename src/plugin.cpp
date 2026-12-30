@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <utility>
 #include <QEvent>
 #include <QGenericPlugin>
 #include <QLineEdit>
@@ -12,31 +13,59 @@
 #include "quickmenu.h"
 #include "cpu_optimization.h"
 #include "crosshair_runtime.h"
+#include "license_ui.h"
 
 class ResolutionEvents final : public QObject {
 public:
-    ResolutionEvents() : appearance(this) {
+    ResolutionEvents(ApologyLicense &license, ApologyAppearance &appearance)
+        : license(license), appearance(appearance) {
         quick.reticleLayer.nativeOff=[this] {
             return crosshair.matches(QJsonObject{{"Enabled",false}})==1;
         };
         connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
-            if (state==Qt::ApplicationActive) cpu.queueAutomatic();
+            if (state==Qt::ApplicationActive && coreAllowed()) cpu.queueAutomatic();
         });
     }
+    bool coreAllowed() const { return license.allows(ApologyLicense::Feature::core); }
+
+    void applyRights() {
+        using Feature = ApologyLicense::Feature;
+        const bool allowed=coreAllowed();
+        cpu.setLicensed(allowed);
+        quick.setLicensed(allowed,license.allows(Feature::performance),license.allows(Feature::capture),
+            license.allows(Feature::sounds),license.allows(Feature::frame_generation));
+        for (auto *window : QApplication::topLevelWidgets()) {
+            const auto widgets=window->findChildren<QWidget *>();
+            for (auto *widget : widgets) {
+                const auto name=widget->objectName();
+                if (name=="ApologyResolutionPanel" || name=="ApologyCrosshairProfiles" ||
+                    name=="QuickBindRow" || name=="SettingsNavCpuOptimization" ||
+                    name=="ApologyCpuOptimization" || name=="ApologyAppearance")
+                    widget->setEnabled(allowed);
+            }
+        }
+    }
+
     bool eventFilter(QObject *target, QEvent *event) override {
+        if (!coreAllowed()) return false;
         if (target->isWidgetType() && (event->type()==QEvent::Show || event->type()==QEvent::Hide))
             cpu.handle(static_cast<QWidget *>(target),event);
         if (target->isWidgetType() && crosshair.filterPaint(static_cast<QWidget *>(target),event)) return true;
         if (target->isWidgetType() && quick.handle(static_cast<QWidget *>(target), event)) return true;
-        if (target->isWidgetType() && appearance.handle(static_cast<QWidget *>(target), event))
-            return true;
         if (event->type() != QEvent::Show || !target->isWidgetType())
             return false;
+        if (target->objectName() == "AboutPage") {
+            const QPointer page(static_cast<QWidget *>(target));
+            QTimer::singleShot(0,this,[this,page] {
+                if (page && coreAllowed()) appearance.addSettings(page);
+            });
+        }
         if (target->objectName() == "CrosshairPage") {
             auto *tab = static_cast<QWidget *>(target);
             QTimer::singleShot(0, tab, [this,tab] {
+                if (!coreAllowed()) return;
                 auto *content = tab->findChild<QWidget *>("settingsContent");
-                if (!content || !content->layout() || content->findChild<QWidget *>("XanCrosshairProfiles")) return;
+                if (!content || !content->layout() || content->findChild<QWidget *>("ApologyCrosshairProfiles")) return;
                 auto *exportButton = content->findChild<QAbstractButton *>("CrosshairExportButton");
                 auto *importButton = content->findChild<QAbstractButton *>("CrosshairImportButton");
                 auto *applyButton = content->findChild<QAbstractButton *>("CrosshairApplyButton");
@@ -52,14 +81,17 @@ public:
         }
         if (target->objectName() == "CameraResponse_Sensitivity") {
             auto *control = static_cast<QWidget *>(target);
-            QTimer::singleShot(0, control, [control] { addSensitivityPresets(control); });
+            QTimer::singleShot(0, control, [this,control] {
+                if (coreAllowed()) addSensitivityPresets(control);
+            });
         }
         if (target->objectName() != "OriginalResolutionWidth")
             return false;
         auto *page = static_cast<QWidget *>(target)->parentWidget();
         if (page && page->objectName() == "settingsContent") {
-            QTimer::singleShot(0, page, [page]() {
-                if (page->findChild<QWidget *>("XanResolutionPanel"))
+            QTimer::singleShot(0, page, [this,page] {
+                if (!coreAllowed()) return;
+                if (page->findChild<QWidget *>("ApologyResolutionPanel"))
                     return;
                 auto *width = page->findChild<QLineEdit *>("OriginalResolutionWidth");
                 auto *height = page->findChild<QLineEdit *>("OriginalResolutionHeight");
@@ -72,10 +104,80 @@ public:
     }
 
 private:
-    ApologyAppearance appearance;
+    ApologyLicense &license;
+    ApologyAppearance &appearance;
     CrosshairRuntime crosshair;
     QuickMenuController quick;
     cpuopt::Controller cpu;
+};
+
+class LicenseEvents final : public QObject {
+public:
+    LicenseEvents() : appearance(this), license(this) {
+        license.changed=[this] {
+            if (!core && license.allows(ApologyLicense::Feature::core)) {
+                core=std::make_unique<ResolutionEvents>(license,appearance);
+                core->applyRights();
+                qApp->installEventFilter(core.get());
+                QEvent shown(QEvent::Show);
+                QList<QPointer<QWidget>> visible;
+                for (QWidget *widget : QApplication::allWidgets())
+                    if (widget->isVisible()) visible.append(widget);
+                for (const auto &widget : visible)
+                    if (widget) core->eventFilter(widget,&shown);
+            } else if (core) {
+                core->applyRights();
+            }
+        };
+    }
+
+    void install() {
+        qApp->installEventFilter(this);
+        QEvent shown(QEvent::Show);
+        QList<QPointer<QWidget>> visible;
+        for (auto *widget : QApplication::allWidgets())
+            if (widget->isVisible()) visible.append(widget);
+        for (const auto &widget : std::as_const(visible))
+            if (widget) eventFilter(widget,&shown);
+    }
+
+    bool eventFilter(QObject *target,QEvent *event) override {
+        if (!target->isWidgetType()) return false;
+        auto *widget=static_cast<QWidget *>(target);
+        if (appearance.handle(widget,event)) return true;
+        if (event->type()!=QEvent::Show) return false;
+        if (widget->objectName()=="XantaresTitleBar" || widget->objectName()=="BindsSettingsPage") {
+            const QPointer<QWidget> safe(widget);
+            QTimer::singleShot(0,this,[this,safe] {
+                if (!safe) return;
+                auto *container=safe.data();
+                if (container->objectName()=="BindsSettingsPage")
+                    container=container->findChild<QWidget *>("settingsContent");
+                if (!container || !container->layout() || container->findChild<QPushButton *>("ApologyLicenseButton"))
+                    return;
+                auto *button=new QPushButton(QStringLiteral("Лицензия Apology"),container);
+                button->setObjectName("ApologyLicenseButton");
+                button->setAutoDefault(false);
+                container->layout()->addWidget(button);
+                connect(button,&QPushButton::clicked,this,[this,button] { license.show(button->window()); });
+            });
+        }
+        if ((widget->objectName()=="XantaresTabs" || widget->objectName()=="XantaresTitleBar") && !offered) {
+            const QPointer<QWidget> owner(widget->window());
+            QTimer::singleShot(0,this,[this,owner] {
+                if (offered || !owner || !owner->isVisible()) return;
+                offered=true;
+                if (!license.allows(ApologyLicense::Feature::core)) license.show(owner,true);
+            });
+        }
+        return false;
+    }
+
+private:
+    ApologyAppearance appearance;
+    ApologyLicense license;
+    std::unique_ptr<ResolutionEvents> core;
+    bool offered=false;
 };
 
 class ResolutionPlugin final : public QGenericPlugin {
@@ -83,10 +185,10 @@ class ResolutionPlugin final : public QGenericPlugin {
     Q_PLUGIN_METADATA(IID QGenericPluginFactoryInterface_iid FILE "plugin.json")
 public:
     QObject *create(const QString &name, const QString &) override {
-        if (name.compare("xanresolutions", Qt::CaseInsensitive) != 0)
+        if (name.compare("apology", Qt::CaseInsensitive) != 0)
             return nullptr;
-        auto *events = new ResolutionEvents;
-        QCoreApplication::instance()->installEventFilter(events);
+        auto *events = new LicenseEvents;
+        events->install();
         return events;
     }
 };

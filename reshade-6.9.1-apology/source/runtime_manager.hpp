@@ -17,4 +17,7 @@ namespace reshade
 	bool suspend_vulkan_effect_runtime(api::swapchain *swapchain);
 	void resume_vulkan_effect_runtime(api::swapchain *swapchain);
 	void present_effect_runtime(api::swapchain *swapchain);
+#if APOLOGY_FRAME_GENERATION
+	bool effect_runtime_overlay_visible(api::swapchain *swapchain);
+#endif
 }

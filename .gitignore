@@ -2,6 +2,7 @@
 /build/
 /backup/
 /.local/
+/reshade-6.9.1-apology/source/vulkan/ghostframe/target/
 /.vs/
 /tools/
 /reshade-6.9.1-apology/deps/d3d12on7/

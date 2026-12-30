@@ -6,6 +6,7 @@
 #if RESHADE_GUI
 
 #include "runtime.hpp"
+#include "apology_rights.hpp"
 #include "runtime_effect.hpp"
 #include "version.h"
 #include "dll_log.hpp"
@@ -1163,7 +1164,23 @@ void reshade::runtime::draw_gui()
 			ImGui::PopStyleVar();
 		}
 
-		draw_apology();
+        if (apology_rights::allows(::apology::licensing::Feature::reshade_extras))
+            draw_apology();
+        else {
+            ImGui::SetNextWindowSize(ImVec2(760, 520), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin("ReShade", &_show_overlay) && ImGui::BeginTabBar("ReShadeTabs")) {
+                if (ImGui::BeginTabItem(_("Home"))) { draw_gui_home(); ImGui::EndTabItem(); }
+                if (ImGui::BeginTabItem(_("Settings"))) { draw_gui_settings(); ImGui::EndTabItem(); }
+                if (ImGui::BeginTabItem(_("Statistics"))) { draw_gui_statistics(); ImGui::EndTabItem(); }
+                if (ImGui::BeginTabItem(_("Log"))) { draw_gui_log(); ImGui::EndTabItem(); }
+#if RESHADE_ADDON
+                if (ImGui::BeginTabItem(_("Add-ons"))) { draw_gui_addons(); ImGui::EndTabItem(); }
+#endif
+                if (ImGui::BeginTabItem(_("About"))) { draw_gui_about(); ImGui::EndTabItem(); }
+                ImGui::EndTabBar();
+            }
+            ImGui::End();
+        }
 
 		if (!_editors.empty())
 		{
@@ -4023,6 +4040,7 @@ void reshade::runtime::draw_technique_editor()
 		}
 	}
 
+    const bool extras = apology_rights::allows(::apology::licensing::Feature::reshade_extras);
 	size_t hovered_technique_index = std::numeric_limits<size_t>::max();
 
 	for (size_t index = 0; index < _technique_sorting.size(); ++index)
@@ -4034,9 +4052,9 @@ void reshade::runtime::draw_technique_editor()
 
 			// Skip hidden techniques
 			if (tech.hidden || !effect.compiled ||
-			(_apology_only_active && !tech.enabled) ||
-			(_apology_only_favourites && std::find(_apology_favourites.begin(), _apology_favourites.end(),
-				effect.source_file.u8string()) == _apology_favourites.end()) ||
+            (extras && ((_apology_only_active && !tech.enabled) ||
+                (_apology_only_favourites && std::find(_apology_favourites.begin(), _apology_favourites.end(),
+                    effect.source_file.u8string()) == _apology_favourites.end()))) ||
 			(!string_contains(tech.name, _effect_filter) && !string_contains(effect.source_file.filename().u8string(), _effect_filter)))
 				continue;
 
@@ -4111,7 +4129,7 @@ void reshade::runtime::draw_technique_editor()
 
 				const std::string effect_path = effect.source_file.u8string();
 				const auto favourite = std::find(_apology_favourites.begin(), _apology_favourites.end(), effect_path);
-				if (ImGui::MenuItem(favourite == _apology_favourites.end() ? "В избранное" : "Убрать из избранного"))
+				if (extras && ImGui::MenuItem(favourite == _apology_favourites.end() ? "В избранное" : "Убрать из избранного"))
 				{
 					if (favourite == _apology_favourites.end())
 						_apology_favourites.push_back(effect_path);

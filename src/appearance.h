@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QAction>
+#include <QActionEvent>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QCoreApplication>
@@ -10,6 +12,7 @@
 #include <QFont>
 #include <QFormLayout>
 #include <QMenu>
+#include <QMessageBox>
 #include <QRegularExpression>
 #include <QStackedWidget>
 #include <QTextStream>
@@ -19,88 +22,11 @@
 #include <QTimer>
 #include <QSpinBox>
 #include <QSaveFile>
+#include <QStyleFactory>
+#include "gothic_style.h"
 
 #include "dragon.h"
 #include "wallpaper.h"
-
-struct ApologyPalette {
-    QColor accent;
-    QColor metal;
-};
-
-inline const QStringList apologyThemes{
-    "Obsidian", "Dragon Blood", "Royal Gold", "Amethyst", QStringLiteral("Custom · Свои цвета")
-};
-
-inline ApologyPalette apologyPalette(int index, QColor primary, QColor secondary) {
-    switch (index) {
-    case 1: return {QColor("#cd7882"), QColor("#70404a")};
-    case 2: return {QColor("#c6a979"), QColor("#746044")};
-    case 3: return {QColor("#b69bd6"), QColor("#584269")};
-    case 4: return {primary, secondary};
-    default: return {QColor("#c9c7d1"), QColor("#64616f")};
-    }
-}
-
-inline QString apologyStyle(const ApologyPalette &colors) {
-    const auto tint = [colors](int base, double amount) {
-        return QColor(int(base + colors.metal.red() * amount),
-                      int(base + colors.metal.green() * amount),
-                      int(base + colors.metal.blue() * amount)).name();
-    };
-    return QStringLiteral(R"(
-        QWidget { color:#eeeaf0; font-family:"Segoe UI"; }
-        QWidget#XantaresTitleBar, QWidget#XantaresSidebar, QWidget#OriginalSettingsHeader {
-            background:%4; border-bottom:1px solid %2;
-        }
-        QWidget#XantaresSidebar { border:0; border-left:1px solid %2; }
-        QWidget#OriginalSettingsFrame, QDialog, QWidget#KeymapOriginalPanel,
-        QWidget#KeymapElementSettings, QWidget#ApologyAppearance {
-            background-color:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %3,stop:1 %4);
-            border:1px solid %2; border-radius:4px;
-        }
-        QWidget#ApologyAppearance { border:0; background:transparent; }
-        QWidget#OriginalSettingsHeader QLabel { color:%1; }
-        QLabel { background:transparent; }
-        QLabel[feedback="true"] { color:%1; }
-        QPushButton, QToolButton, QLineEdit, QComboBox, QAbstractSpinBox {
-            color:#eeeaf0; background-color:%4; border:1px solid %2;
-            border-radius:4px; padding:2px 9px;
-        }
-        QPushButton, QToolButton { background-color:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 %5,stop:1 %3); }
-        QPushButton:hover, QToolButton:hover, QComboBox:hover, QLineEdit:focus, QAbstractSpinBox:focus {
-            border-color:%1; background-color:#2b2534;
-        }
-        QPushButton[accent="true"], QPushButton:checked, QToolButton:checked {
-            color:%1; border-color:%2; background-color:#2e2837;
-        }
-        QPushButton:disabled, QToolButton:disabled { color:#9b929f; border-color:#3a3543; }
-        QWidget#XantaresTitleBar QAbstractButton, QWidget#XantaresSidebar QAbstractButton {
-            border:1px solid transparent; border-radius:3px; background:transparent;
-        }
-        QWidget#XantaresTitleBar QAbstractButton:hover, QWidget#XantaresSidebar QAbstractButton:hover {
-            border-color:%2; background-color:#262131;
-        }
-        QTabBar::tab { color:#c5bfcc; background:#16141e; border:1px solid #403947; padding:6px 13px; }
-        QTabBar::tab:selected { color:%1; background:#24202c; border-bottom:2px solid %1; }
-        QRadioButton#SettingsNav0, QRadioButton#SettingsNav1, QRadioButton#SettingsNav2,
-        QRadioButton#SettingsNav3, QRadioButton#SettingsNav4, QRadioButton#SettingsNav5,
-        QRadioButton#SettingsNav6 { color:#bfb7c8; }
-        QRadioButton:checked { color:%1; }
-        QCheckBox { color:#e3dce8; spacing:9px; }
-        QCheckBox::indicator { width:15px; height:15px; border:1px solid %2; border-radius:3px; background:#14121a; }
-        QCheckBox::indicator:checked { background:%1; border-color:%1; }
-        QMenu, QComboBox QAbstractItemView { color:#eeeaf0; background:#1e1a25; border:1px solid %2; padding:4px; }
-        QMenu::item:selected, QComboBox QAbstractItemView::item:selected { color:%1; background:#322a3c; }
-        QScrollBar:vertical { width:7px; background:#17141e; margin:0; }
-        QScrollBar::handle:vertical { background:%2; min-height:24px; border-radius:3px; }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-        QProgressBar { background:#16131d; border:1px solid %2; border-radius:2px; color:#eeeaf0; text-align:center; }
-        QProgressBar::chunk { background:%1; }
-        QPushButton#SwapSize { background:transparent; border:0; color:%1; }
-        QLabel#ProfileStatus { color:%1; }
-    )").arg(colors.accent.name(), colors.metal.name(),tint(18,.20),tint(12,.11),tint(23,.28));
-}
 
 class ApologyAppearance final : public QObject {
 public:
@@ -114,8 +40,7 @@ public:
           speed(qBound(1,settings.value("appearance/speed",32).toInt(),100)),
           glow(qBound(0,settings.value("appearance/glow",28).toInt(),100)) {
         QApplication::setApplicationDisplayName("Apology");
-        const auto icon = apologyIconPixmap(128);
-        QApplication::setWindowIcon(QIcon(icon));
+        QApplication::setWindowIcon(apologyWindowIcon());
         timer.setInterval(42);
         connect(&timer, &QTimer::timeout, this, [this] {
             if (!homeSurfaceActive() || qApp->applicationState() != Qt::ApplicationActive) {
@@ -141,8 +66,14 @@ public:
         const auto &id = widget->objectName();
         const auto *className = widget->metaObject()->className();
         const bool bootView = qstrcmp(className,"bs::ui::BootView") == 0;
+        if (type == QEvent::ActionAdded || type == QEvent::ActionChanged) {
+            rebrandAction(static_cast<QActionEvent *>(event)->action());
+        }
+        if (type == QEvent::ToolTip) rebrandToolTip(widget);
         if (type == QEvent::Paint) {
-            if (id == "OriginalSettingsFrame" && !paintingSettings && settingsWallpaper.available()) {
+            // Native status labels can change after Show, for example after the renderer exits.
+            if (auto *label = qobject_cast<QLabel *>(widget)) rebrandLabel(label);
+            if (id == "OriginalSettingsFrame" && !paintingSettings) {
                 paintingSettings = true;
                 QCoreApplication::sendEvent(widget, event);
                 paintingSettings = false;
@@ -151,7 +82,7 @@ public:
             }
             if (id == "XantaresHome" && !wallpaperHomeTab(tabs)) return true;
             if (id == "XantaresHome" || id == "AppLaunchBackdrop" || bootView) {
-                drawHome(widget);
+                drawHome(widget, bootView || id == "AppLaunchBackdrop");
                 return true;
             }
             if (id == "XantaresTitleBar" || id == "XantaresSidebar") {
@@ -194,7 +125,12 @@ public:
             }
             return false;
         }
-        if (type == QEvent::WindowTitleChange || type == QEvent::Show) renameWindow(widget);
+        if (type == QEvent::WindowTitleChange || type == QEvent::Show) {
+            renameWindow(widget);
+            if (widget->isWindow())
+                QTimer::singleShot(0,widget,[widget] { syncWindowsTitle(widget); });
+        }
+        if (type == QEvent::WindowIconChange || type == QEvent::Show) setWindowBrandIcon(widget);
         if (id == "XantaresHome" || id == "XantaresRgbBrand" || id == "ApologySample") {
             if (type == QEvent::Show) {
                 if (id == "XantaresHome") home = widget;
@@ -218,19 +154,15 @@ public:
             }
         }
         if (bootView) boot = widget;
-        if (widget->isWindow()) QTimer::singleShot(0, widget, [widget] { syncWindowsTitle(widget); });
-        if (id == "AboutPage")
-            QTimer::singleShot(0, widget, [this, widget] { addSettings(widget); });
-        if (id == "XantaresSettingsOverlay" || id == "KeymapOriginalPanel" || id == "XantaresOriginalMenu" ||
+        if (id == "XantaresSettingsOverlay" || id == "RestartConfirmationOverlay" ||
+            id == "RestartDialogFrame" || id == "KeymapOriginalPanel" || id == "XantaresOriginalMenu" ||
             qstrcmp(widget->metaObject()->className(), "bs::ui::MainWindow") == 0) {
-            QTimer::singleShot(0, widget, [this, widget] {
-                polishSurface(widget);
-                for (auto *child : widget->findChildren<QWidget *>()) rebrand(child);
+            QTimer::singleShot(0, this, [this, safe=QPointer(widget)] {
+                if (!safe) return;
+                polishSurface(safe);
+                for (auto *child : safe->findChildren<QWidget *>()) rebrand(child);
             });
         }
-        if (id == "XanResolutionPanel" || id == "XanAndroidDensity" || id == "XanSensitivityPresets" ||
-            id == "XanCrosshairProfiles")
-            styleExtension(widget);
         rebrand(widget);
         return false;
     }
@@ -243,19 +175,62 @@ private:
         return QColor::fromHslF(float(phase), 0.43f, 0.71f);
     }
 
-    static QString visibleName(QString text) {
-        return text.replace("B.I.O XANTARES", QStringLiteral("Оформление"), Qt::CaseInsensitive)
-            .replace("XANTARES", "Apology", Qt::CaseInsensitive)
-            .replace("BlueStacks", "Apology", Qt::CaseInsensitive);
+    static bool isAttribution(const QString &text) {
+        static const QRegularExpression notice(QStringLiteral(
+            R"(©|&copy;|&#(?:169|x0*a9);|\(c\)|\bcopyright\b|all rights reserved|все права защищены)"),
+            QRegularExpression::CaseInsensitiveOption);
+        return text.contains(notice);
+    }
+
+    static QString visibleName(const QString &text, bool windowTitle = false) {
+        if (!text.contains("XANTARES",Qt::CaseInsensitive) &&
+            !(windowTitle && text.contains("BlueStacks",Qt::CaseInsensitive))) return text;
+        if (isAttribution(text)) return text;
+        // Keep markup, URLs, paths and engine identifiers intact.
+        static const QRegularExpression token(QStringLiteral(
+            R"((?:<(?:"[^"]*"|'[^']*'|[^'">])*>)|(?:(?:[a-z][a-z0-9+.-]*://|www\.|[a-z]:[\\/]|\\\\)[^\s<>"]+)|(?<brand>(?<![\w@./\\])(?:B\.I\.O[ ]+XANTARES|XANTARES|BlueStacks)(?![\w/\\]|\.[\w])))"),
+            QRegularExpression::CaseInsensitiveOption);
+        auto tokens = token.globalMatch(text);
+        QString display;
+        qsizetype end = 0;
+        while (tokens.hasNext()) {
+            const auto match = tokens.next();
+            display += QStringView(text).mid(end,match.capturedStart()-end);
+            const auto brand = match.capturedView("brand");
+            if (brand.isEmpty() || (!windowTitle && brand.compare(u"BlueStacks",Qt::CaseInsensitive)==0))
+                display += match.capturedView();
+            else if (brand.startsWith(u"B.I.O",Qt::CaseInsensitive))
+                display += QStringLiteral("Оформление");
+            else
+                display += QStringLiteral("Apology");
+            end = match.capturedEnd();
+        }
+        display += QStringView(text).mid(end);
+        return display;
+    }
+
+    static QString brandedTitle(const QString &title) {
+        const auto display = visibleName(title,true);
+        // Qt can append the application display name to the native window caption.
+        return display == "Apology - Apology" ? QStringLiteral("Apology") : display;
     }
 
     static void renameWindow(QWidget *widget) {
         if (!widget->isWindow()) return;
         const auto name = widget->windowTitle();
-        const auto display = widget->objectName() == "XantaresNotification" ? QStringLiteral("Apology")
-                                                                          : visibleName(name);
+        auto display = brandedTitle(name);
+        if (widget->objectName() == "XantaresNotification" && display.isEmpty())
+            display = QStringLiteral("Apology");
         if (display != name) widget->setWindowTitle(display);
-        // The executable and the Qt application name remain the configuration identifiers.
+    }
+
+    static void setWindowBrandIcon(QWidget *widget) {
+        if (!widget->isWindow()) return;
+        const bool engineWindow = QByteArrayView(widget->metaObject()->className()).startsWith("bs::ui::");
+        if ((engineWindow || widget->objectName() == "XantaresNotification" ||
+             qobject_cast<QMessageBox *>(widget)) &&
+            widget->windowIcon().cacheKey() != apologyWindowIcon().cacheKey())
+            widget->setWindowIcon(apologyWindowIcon());
     }
 
     static void syncWindowsTitle(QWidget *widget) {
@@ -264,12 +239,34 @@ private:
         wchar_t text[300]{};
         GetWindowTextW(handle,text,300);
         const auto title = QString::fromWCharArray(text);
-        if (title.contains("XANTARES",Qt::CaseInsensitive) || title.contains("BlueStacks",Qt::CaseInsensitive)) {
-            QString display = visibleName(title);
-            if (display.endsWith(" - Apology") && display.startsWith("Apology"))
-                display.chop(10);
-            SetWindowTextW(handle,reinterpret_cast<LPCWSTR>(display.utf16()));
-        }
+        const auto display = brandedTitle(title);
+        if (title != display) SetWindowTextW(handle,reinterpret_cast<LPCWSTR>(display.utf16()));
+    }
+
+    static void rebrandLabel(QLabel *label) {
+        const auto old = label->text();
+        const auto display = visibleName(old);
+        if (display != old) label->setText(display);
+    }
+
+    static void rebrandToolTip(QWidget *widget) {
+        const auto tooltip = widget->toolTip();
+        const auto display = visibleName(tooltip);
+        if (display != tooltip) widget->setToolTip(display);
+    }
+
+    static void rebrandAction(QAction *action) {
+        if (!action) return;
+        const auto text = visibleName(action->text());
+        const auto iconText = visibleName(action->iconText());
+        const auto toolTip = visibleName(action->toolTip());
+        const auto statusTip = visibleName(action->statusTip());
+        const auto whatsThis = visibleName(action->whatsThis());
+        if (text != action->text()) action->setText(text);
+        if (iconText != action->iconText()) action->setIconText(iconText);
+        if (toolTip != action->toolTip()) action->setToolTip(toolTip);
+        if (statusTip != action->statusTip()) action->setStatusTip(statusTip);
+        if (whatsThis != action->whatsThis()) action->setWhatsThis(whatsThis);
     }
 
     void rebrand(QWidget *widget) {
@@ -280,29 +277,44 @@ private:
         if (auto *label = qobject_cast<QLabel *>(widget)) {
             const auto old = label->text();
             if (old == "NO EQUALS") label->hide();
-            else if (!old.isEmpty() && !old.contains('<') && visibleName(old) != old)
-                label->setText(visibleName(old));
+            else rebrandLabel(label);
             if (widget->parentWidget() && widget->parentWidget()->objectName() == "OriginalSettingsHeader") {
-                if (!label->pixmap().isNull()) label->setPixmap(apologyIconPixmap(20));
+                if (!label->pixmap().isNull()) label->setPixmap(apologyIconPixmap(20, label->devicePixelRatioF()));
                 else if (!old.isEmpty()) {
-                    auto font = titleFont(17);
+                    auto font = gothic::heading(17);
                     label->setFont(font);
                 }
             }
         }
         if (auto *button = qobject_cast<QAbstractButton *>(widget)) {
             const auto old = button->text();
-            if (id == "SettingsNav4") {
+            if (id == "SettingsNav4" && button->parentWidget()) {
                 const auto *other = button->parentWidget()->findChild<QAbstractButton *>("SettingsNav0");
                 button->setText(!other || languageRussian(other->text()) ? QStringLiteral("Оформление") : "Appearance");
-            } else if (visibleName(old) != old) {
-                button->setText(visibleName(old));
+            } else {
+                const auto display = visibleName(old);
+                if (display != old) button->setText(display);
             }
+        }
+        if (auto *menu = qobject_cast<QMenu *>(widget)) {
+            const auto title = visibleName(menu->title());
+            if (title != menu->title()) menu->setTitle(title);
+        }
+        for (auto *action : widget->actions()) rebrandAction(action);
+        if (auto *box = qobject_cast<QMessageBox *>(widget)) {
+            const auto text = visibleName(box->text());
+            const auto info = visibleName(box->informativeText());
+            const auto details = visibleName(box->detailedText());
+            if (text != box->text()) box->setText(text);
+            if (info != box->informativeText()) box->setInformativeText(info);
+            if (details != box->detailedText()) box->setDetailedText(details);
         }
         if (id == "XantaresRgbBrand" || id == "AboutAnimatedBrand")
             widget->setAccessibleName("Apology");
-        const auto tooltip = widget->toolTip();
-        if (visibleName(tooltip) != tooltip) widget->setToolTip(visibleName(tooltip));
+        const auto accessibleName = widget->accessibleName();
+        if (visibleName(accessibleName) != accessibleName)
+            widget->setAccessibleName(visibleName(accessibleName));
+        rebrandToolTip(widget);
         if (auto *button = qobject_cast<QToolButton *>(widget)) {
             const auto caption = button->text() + "|" + button->accessibleName() + "|" + button->toolTip();
             if (button->parentWidget() && caption.contains("Standoff 2", Qt::CaseInsensitive)) {
@@ -314,9 +326,9 @@ private:
                         p.setRenderHint(QPainter::Antialiasing);
                         p.setPen(QPen(palette().metal,1.3));
                         p.setBrush(QColor("#211d29"));
-                        p.drawRoundedRect(QRect(3,3,57,57),8,8);
+                        p.drawPath(gothic::bevel(QRectF(3,3,57,57),8));
                         p.setPen(palette().accent);
-                        p.setFont(titleFont(21));
+                        p.setFont(gothic::heading(21));
                         p.drawText(appIcon.rect(),Qt::AlignCenter,"S2");
                         button->setIcon(QIcon(appIcon));
                         break;
@@ -327,27 +339,19 @@ private:
     }
 
     void polishSurface(QWidget *widget) {
-        QString style = apologyStyle(palette());
+        const auto style = qApp->styleSheet();
         if (widget->objectName() == "XantaresSettingsOverlay") {
             if (auto *frame = widget->findChild<QWidget *>("OriginalSettingsFrame")) {
                 frame->setAttribute(Qt::WA_StyledBackground);
                 frame->setStyleSheet(style);
             }
-        } else if (widget->objectName() == "KeymapOriginalPanel" ||
+        } else if (widget->objectName() == "RestartConfirmationOverlay" ||
+                   widget->objectName() == "RestartDialogFrame" ||
+                   widget->objectName() == "KeymapOriginalPanel" ||
                    widget->objectName() == "XantaresOriginalMenu" ||
                    qstrcmp(widget->metaObject()->className(), "bs::ui::MainWindow") == 0) {
             widget->setStyleSheet(style);
         }
-        for (auto *extension : widget->findChildren<QWidget *>()) {
-            if (extension->property("apologyBaseStyle").isValid())
-                styleExtension(extension);
-        }
-    }
-
-    void styleExtension(QWidget *widget) {
-        if (!widget->property("apologyBaseStyle").isValid())
-            widget->setProperty("apologyBaseStyle",widget->styleSheet());
-        widget->setStyleSheet(widget->property("apologyBaseStyle").toString() + apologyStyle(palette()));
     }
 
     bool homeSurfaceActive() const {
@@ -392,57 +396,56 @@ private:
     }
 
     void restyle() {
-        const auto sharedStyle = apologyStyle(palette());
-        qApp->setProperty("apologyStyle", sharedStyle);
-        qApp->setStyleSheet(sharedStyle);
+        if (!style) {
+            style = new gothic::Style(QStyleFactory::create(qApp->style()->name()));
+            qApp->setStyle(style);
+        }
+        const auto colors = palette();
+        style->setTheme(colors, glow > 0);
+        qApp->setPalette(gothic::qtPalette(qApp->palette(), colors));
+        qApp->setStyleSheet(gothic::sheet(colors));
         for (auto *w : QApplication::topLevelWidgets()) {
             if (w->isVisible()) polishSurface(w);
         }
-        if (sample) sample->parentWidget()->setStyleSheet(apologyStyle(palette()));
         repaintDecorations();
-    }
-
-    static QFont titleFont(int pixels) {
-        QFont font("Georgia");
-        font.setPixelSize(pixels);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, pixels > 25 ? 4 : 1.6);
-        return font;
     }
 
     void drawBrand(QWidget *widget) const {
         QPainter p(widget);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setFont(titleFont(qBound(16,widget->height() * 58 / 100,36)));
-        p.setPen(liveAccent().lighter(115));
-        p.drawText(widget->rect(), Qt::AlignCenter, "Apology");
+        p.setFont(gothic::heading(qBound(16,widget->height() * 58 / 100,36)));
+        p.setPen(gothic::ink(liveAccent()));
+        const QString text = QStringLiteral("Apology");
+        const int textWidth = p.fontMetrics().horizontalAdvance(text);
+        const int crestSize = qMin(32, widget->height() - 4);
+        if (crestSize >= 16 && widget->width() >= textWidth + crestSize + 16) {
+            const int left = (widget->width() - textWidth - crestSize - 8) / 2;
+            p.drawPixmap(left, (widget->height() - crestSize) / 2,
+                         apologyIconPixmap(crestSize, widget->devicePixelRatioF()));
+            p.drawText(widget->rect().adjusted(left + crestSize + 8,0,0,0), Qt::AlignVCenter, text);
+        } else {
+            p.drawText(widget->rect(), Qt::AlignCenter, text);
+        }
     }
 
     void drawChrome(QWidget *widget, bool side) const {
         QPainter p(widget);
-        QLinearGradient surface(widget->rect().topLeft(),side ? widget->rect().bottomLeft()
-                                                              : widget->rect().topRight());
-        surface.setColorAt(0,QColor("#201c28"));
-        surface.setColorAt(.56,QColor("#13111a"));
-        surface.setColorAt(1,QColor("#1c1823"));
-        p.fillRect(widget->rect(),surface);
-        p.setPen(palette().metal);
-        if (side) p.drawLine(widget->rect().topLeft(),widget->rect().bottomLeft());
-        else p.drawLine(widget->rect().bottomLeft(),widget->rect().bottomRight());
+        const auto colors = palette();
+        const QRectF bounds(widget->rect());
+        QLinearGradient surface(bounds.topLeft(), side ? bounds.topRight() : bounds.bottomLeft());
+        surface.setColorAt(0, gothic::surface(colors, .28));
+        surface.setColorAt(1, gothic::surface(colors));
+        p.fillRect(bounds, surface);
+        p.setPen(colors.metal);
+        if (side) p.drawLine(bounds.topLeft(), bounds.bottomLeft());
+        else gothic::rule(p, QPointF(0, bounds.bottom() - 1), bounds.bottomRight() - QPointF(0, 1), colors);
     }
 
     void drawMenuFinish(QWidget *widget) const {
         QPainter p(widget);
-        p.setRenderHint(QPainter::Antialiasing);
-        const auto r = widget->rect().adjusted(1,1,-2,-2);
-        p.setPen(QPen(palette().metal,1));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(r,5,5);
-        p.drawLine(12,r.center().y(),r.right()-12,r.center().y());
-        p.setPen(palette().accent);
-        dragonStroke(p, {{6.0,15.0},{6.0,6.0},{15.0,6.0}});
-        dragonStroke(p, {{double(r.right()-14),double(r.bottom()-5)},
-                         {double(r.right()-5),double(r.bottom()-5)},
-                         {double(r.right()-5),double(r.bottom()-14)}});
+        const auto bounds = QRectF(widget->rect()).adjusted(1.5, 1.5, -1.5, -1.5);
+        gothic::frame(p, bounds, palette());
+        gothic::rule(p, QPointF(12, bounds.center().y()), QPointF(bounds.right() - 12, bounds.center().y()), palette());
     }
 
     void drawTabs(QTabBar *tabs) const {
@@ -454,19 +457,17 @@ private:
         p.setFont(type);
         for (int i=0; i<tabs->count(); ++i) {
             if (!tabs->isTabVisible(i)) continue;
-            auto rect = tabs->tabRect(i).adjusted(1,3,-2,-2);
+            const auto rect = tabs->tabRect(i).adjusted(1,2,-1,-1);
             const bool selected = tabs->currentIndex() == i;
-            p.setBrush(QColor(selected ? "#2a2433" : "#191621"));
-            p.setPen(QPen(selected ? palette().metal : QColor("#3a3444"),1));
-            p.drawRoundedRect(rect,3,3);
-            p.setPen(selected ? palette().accent.lighter(110) : QColor("#c6bdcb"));
-            p.drawText(rect.adjusted(12,0,-28,0),Qt::AlignLeft|Qt::AlignVCenter,
+            const bool hover = tabs->underMouse() && rect.contains(tabs->mapFromGlobal(QCursor::pos()));
+            const auto colors = palette();
+            const bool enabled = tabs->isEnabled() && tabs->isTabEnabled(i);
+            gothic::plate(p, rect, colors, selected, hover, selected && tabs->hasFocus(), enabled, glow > 0);
+            p.setPen(!enabled ? QColor("#9d94a5") : selected ? gothic::ink(colors.accent) : QColor("#d4ccd9"));
+            const auto textRect = rect.adjusted(12,0,-28,0);
+            p.drawText(textRect,Qt::AlignLeft|Qt::AlignVCenter,
                        p.fontMetrics().elidedText(visibleName(tabs->tabText(i)),Qt::ElideRight,
-                                                  qMax(1,rect.width()-40)));
-            if (selected) {
-                p.setPen(QPen(palette().accent,1));
-                p.drawLine(rect.bottomLeft()+QPoint(4,0),rect.bottomRight()-QPoint(4,0));
-            }
+                                                  qMax(1,textRect.width())));
         }
     }
 
@@ -474,25 +475,26 @@ private:
         QPainter p(const_cast<QAbstractButton *>(button));
         p.setRenderHint(QPainter::Antialiasing);
         const auto colors = palette();
-        const bool selected=button->isChecked() && !button->property("apologyCpuPageActive").toBool();
-        const auto r = QRectF(button->rect()).adjusted(0,0,-1,-1);
+        const bool selected = button->isChecked() && !button->property("apologyCpuPageActive").toBool();
+        const QRectF r = QRectF(button->rect()).adjusted(1,1,-1,-1);
         if (selected || button->underMouse() || button->hasFocus()) {
-            auto fill = colors.metal;
-            fill.setAlpha(selected ? 49 : 24);
-            p.fillRect(r, fill);
+            const QRectF plate = r.adjusted(0,0,-2,0);
+            gothic::plate(p, plate, colors, selected, button->underMouse(), button->hasFocus(),
+                          button->isEnabled(), glow > 0);
         }
         if (selected) {
             p.setPen(Qt::NoPen);
-            p.setBrush(colors.accent);
-            p.drawPolygon(QPolygonF{{2,r.center().y()},{6,r.center().y()-4},
-                                    {10,r.center().y()},{6,r.center().y()+4}});
+            p.setBrush(gothic::ink(colors.accent));
+            p.drawPolygon(gothic::diamond(QPointF(r.left()+8,r.center().y()),3,4));
         }
         QFont font("Segoe UI");
         font.setPixelSize(14);
         font.setWeight(selected ? QFont::DemiBold : QFont::Normal);
         p.setFont(font);
-        p.setPen(selected ? colors.accent.lighter(120) : QColor("#cac2ce"));
-        p.drawText(r.adjusted(16,0,-7,0), Qt::AlignVCenter|Qt::AlignLeft, button->text());
+        p.setPen(selected ? gothic::ink(colors.accent) : QColor("#d4ccd9"));
+        const QRectF label = r.adjusted(17,0,-8,0);
+        p.drawText(label, Qt::AlignVCenter|Qt::AlignLeft,
+                   p.fontMetrics().elidedText(button->text(), Qt::ElideRight, qMax(0, int(label.width()))));
     }
 
     void drawNotificationBrand(QWidget *widget) const {
@@ -500,11 +502,10 @@ private:
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor("#17151e"));
-        p.drawRoundedRect(QRectF(9,9,52,52),8,8);
-        static const auto icon = apologyIconPixmap(44);
-        p.drawPixmap(13,13,icon);
+        p.drawPath(gothic::bevel(QRectF(9,9,52,52),6));
+        p.drawPixmap(13,13,apologyIconPixmap(44, widget->devicePixelRatioF()));
         p.fillRect(QRect(65,8,qMax(0,widget->width()-72),24),QColor("#17151e"));
-        p.setFont(titleFont(16));
+        p.setFont(gothic::heading(16));
         p.setPen(palette().accent.lighter(115));
         p.drawText(QRect(70,8,widget->width()-78,24),Qt::AlignLeft|Qt::AlignVCenter,"Apology");
         if (boot && boot->isVisible()) {
@@ -586,22 +587,22 @@ private:
         const QRectF area(widget->rect());
         if (area.isEmpty()) return;
         const qreal dpr = widget->devicePixelRatioF();
-        if (!settingsFrame.prepare(settingsWallpaper, 1, area.size(), dpr, 100)) return;
-        // Only the window-sized raster is needed after the background has been prepared.
-        settingsWallpaper.release();
+        if (settingsFrame.prepare(settingsWallpaper, 1, area.size(), dpr, 100)) {
+            settingsWallpaper.release();
+            QPainter painter(widget);
+            painter.setClipPath(gothic::bevel(area.adjusted(1, 1, -1, -1), 6));
+            painter.setOpacity(.34);
+            painter.drawPixmap(area.topLeft(), settingsFrame.pixmap);
+        }
         QPainter painter(widget);
-        QPainterPath clip;
-        clip.addRoundedRect(area.adjusted(1, 1, -1, -1), 3, 3);
-        painter.setClipPath(clip);
-        painter.setOpacity(0.40);
-        painter.drawPixmap(area.topLeft(), settingsFrame.pixmap);
+        gothic::frame(painter, area.adjusted(1.5, 1.5, -1.5, -1.5), palette());
     }
 
-    void drawHome(QWidget *widget) {
+    void drawHome(QWidget *widget, bool loading) {
         QPainter p(widget);
         p.setRenderHint(QPainter::Antialiasing);
         const auto r = QRectF(widget->rect());
-        p.fillRect(r, QColor("#0d0c12"));
+        p.fillRect(r, gothic::surface(palette()));
         const auto center = QPointF(r.width() * .54, r.height() * .51);
         const auto accent = liveAccent();
         const double pulse = animated ? .5 + .5 * std::sin(6.2831853 * phase) : .3;
@@ -610,7 +611,9 @@ private:
             QColor core = accent.darker(145);
             core.setAlphaF(glow / 100.0 * (.26 + .08 * pulse));
             sheen.setColorAt(0, core);
-            sheen.setColorAt(.66, QColor(44,29,62,24));
+            auto rim = palette().metal;
+            rim.setAlpha(24);
+            sheen.setColorAt(.66, rim);
             sheen.setColorAt(1, QColor(0,0,0,0));
             p.fillRect(r, sheen);
         }
@@ -622,18 +625,16 @@ private:
             shade.setColorAt(1,QColor(13,12,18,0));
             p.fillRect(r,shade);
         }
-        auto edge = palette().metal;
-        edge.setAlpha(108);
-        p.setPen(QPen(edge, 1));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(border);
-        p.setPen(QPen(accent, 1));
-        for (const auto &corner : {border.topLeft(),border.topRight(),border.bottomLeft(),border.bottomRight()}) {
-            const double sx = corner.x() < r.center().x() ? 1 : -1;
-            const double sy = corner.y() < r.center().y() ? 1 : -1;
-            dragonStroke(p, {corner + QPointF(sx*42,0),corner,corner + QPointF(0,sy*42)});
-            dragonStroke(p, {corner + QPointF(sx*4,sy*17),
-                             corner + QPointF(sx*4,sy*4),corner + QPointF(sx*17,sy*4)});
+        auto colors = palette();
+        colors.accent = accent;
+        colors.metal.setAlpha(160);
+        gothic::frame(p, border, colors, 32);
+        if (loading && widget->width() >= 240 && widget->height() >= 140) {
+            const int size = 40;
+            p.drawPixmap((widget->width()-size)/2,24,apologyIconPixmap(size,widget->devicePixelRatioF()));
+            p.setFont(gothic::heading(22));
+            p.setPen(gothic::ink(accent));
+            p.drawText(QRect(0,66,widget->width(),29),Qt::AlignCenter,QStringLiteral("Apology"));
         }
     }
 
@@ -644,8 +645,6 @@ private:
         surface.setColorAt(.55,palette().metal.darker(287));
         surface.setColorAt(1,QColor("#100e17"));
         p.fillRect(widget->rect(), surface);
-        p.setPen(QPen(palette().metal,1));
-        p.drawRoundedRect(widget->rect().adjusted(0,0,-1,-1),4,4);
         const auto accent = liveAccent();
         const QPointF center = QRectF(widget->rect()).center();
         if (glow > 0) {
@@ -661,24 +660,23 @@ private:
         const QSizeF previewSize = windowSize.scaled(sampleArea.size(),Qt::KeepAspectRatio);
         drawBackground(p,QRectF(sampleArea.center()-QPointF(previewSize.width()/2,previewSize.height()/2),
                                 previewSize), previewFrame);
+        auto colors = palette();
+        colors.accent = accent;
+        gothic::frame(p, QRectF(widget->rect()).adjusted(1.5,1.5,-1.5,-1.5), colors);
     }
 
+public:
     void addSettings(QWidget *page) {
         auto *content = page->findChild<QWidget *>("settingsContent");
         if (!content || !content->layout() || content->findChild<QWidget *>("ApologyAppearance")) return;
         auto *base = content->layout();
-        while (auto *item = base->takeAt(0)) {
-            if (item->widget()) item->widget()->hide();
-            delete item;
-        }
         auto *panel = new QWidget(content);
         panel->setObjectName("ApologyAppearance");
-        panel->setStyleSheet(apologyStyle(palette()));
         auto *layout = new QVBoxLayout(panel);
         layout->setContentsMargins(0,0,24,0);
         layout->setSpacing(10);
         auto *title = new QLabel(QStringLiteral("Оформление"),panel);
-        title->setFont(titleFont(27));
+        title->setObjectName("ApologyAppearanceTitle");
         layout->addWidget(title);
         auto *swatch = new QWidget(panel);
         swatch->setObjectName("ApologySample");
@@ -715,8 +713,10 @@ private:
         colors->setVisible(theme == 4);
         form->addRow(QString(), colors);
         auto *rainbow = new QCheckBox(QStringLiteral("RGB-переливание"),panel);
+        rainbow->setProperty("apologySwitch", true);
         rainbow->setChecked(rgb);
         auto *effects = new QCheckBox(QStringLiteral("Декоративная анимация"),panel);
+        effects->setProperty("apologySwitch", true);
         effects->setChecked(animated);
         form->addRow(rainbow);
         const auto percent = [panel](int rangeMin, int value, const QString &label) {
@@ -769,7 +769,8 @@ private:
         });
         connect(pick,&QPushButton::clicked,panel,[this,panel,setThumbnail] {
             const auto path = QFileDialog::getOpenFileName(panel,QStringLiteral("Выбрать фон"),{},
-                                                          "Images (*.png *.jpg *.jpeg *.bmp)");
+                                                          "Images (*.png *.jpg *.jpeg *.bmp)", nullptr,
+                                                          QFileDialog::DontUseNativeDialog);
             if (path.isEmpty()) return;
             const auto image = loadWallpaper(path);
             QDir().mkpath(QFileInfo(backgroundPath(6)).absolutePath());
@@ -793,7 +794,10 @@ private:
         });
         layout->addLayout(form);
         layout->addStretch();
-        base->addWidget(panel);
+        if (auto *box = qobject_cast<QBoxLayout *>(base))
+            box->insertWidget(0,panel);
+        else
+            base->addWidget(panel);
         connect(themes,&QComboBox::currentIndexChanged,panel,[this,colors](int index) {
             theme = index;
             colors->setVisible(theme == 4);
@@ -822,6 +826,8 @@ private:
         });
     }
 
+private:
+    QPointer<gothic::Style> style;
     QSettings settings;
     int theme;
     QColor primary, secondary;

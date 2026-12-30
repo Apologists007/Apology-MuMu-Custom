@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.local/
+.deploy/
+.dev.vars*
+.env*
+*.pem
+*.pfx
+src/assets.generated.ts

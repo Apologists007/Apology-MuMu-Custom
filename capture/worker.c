@@ -196,9 +196,13 @@ static void DrainAudio(void)
     }
 }
 
+int64_t apology_capture_authorize_until(void);
+
 int wmain(int argc, wchar_t **argv)
 {
     if (argc != 10) return 2;
+    const int64_t licenseDeadline = apology_capture_authorize_until();
+    if (!licenseDeadline) return 13;
     root = (HWND)(UINT_PTR)_wcstoui64(argv[1], NULL, 16);
     canvas = (HWND)(UINT_PTR)_wcstoui64(argv[2], NULL, 16);
     DWORD parent = wcstoul(argv[3], NULL, 10);
@@ -292,8 +296,9 @@ int wmain(int argc, wchar_t **argv)
     mfReady = true;
     if (!Encoder_Start(&encoder, device, temporary, &options)) goto done;
 
-    result = 4;
-    if (ScreenCapture_Start(&capture, false, true, false)) {
+    const bool licenseValid = (int64_t)GetTickCount64() < licenseDeadline;
+    result = licenseValid ? 4 : 13;
+    if (licenseValid && ScreenCapture_Start(&capture, false, true, false)) {
         UINT_PTR timer = SetTimer(NULL, 0, 100, NULL);
         if (timer) {
             LARGE_INTEGER now;
@@ -363,6 +368,11 @@ int wmain(int argc, wchar_t **argv)
                         break;
                     }
                     if (msg.message == WM_TIMER && msg.hwnd == NULL && msg.wParam == timer) {
+                        if ((int64_t)GetTickCount64() >= licenseDeadline) {
+                            exitReason = 13;
+                            active = false;
+                            break;
+                        }
                         RECT current;
                         if (!GameRect(&current) || current.right - current.left != width ||
                             current.bottom - current.top != height) {
