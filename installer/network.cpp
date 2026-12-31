@@ -89,11 +89,12 @@ struct Request {
 
     unsigned retry_after(std::int64_t now) const
     {
+        constexpr unsigned max_retry_after = 300;
         const auto value = utf8(header(WINHTTP_QUERY_RETRY_AFTER));
         unsigned seconds = 0;
         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), seconds);
         if (parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size()) {
-            require(seconds <= 120, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
+            require(seconds <= max_retry_after, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
             return (std::max)(1u, seconds);
         }
         SYSTEMTIME date{};
@@ -101,7 +102,7 @@ struct Request {
         if (WinHttpTimeToSystemTime(wide(value).c_str(), &date) && SystemTimeToFileTime(&date, &file)) {
             const ULARGE_INTEGER ticks{{file.dwLowDateTime, file.dwHighDateTime}};
             const auto when = static_cast<std::int64_t>(ticks.QuadPart / 10000000) - 11644473600LL;
-            require(when - now <= 120, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
+            require(when - now <= max_retry_after, L"Сервер попросил повторить загрузку позже. Откройте мастер через несколько минут.");
             return static_cast<unsigned>((std::max)(std::int64_t{1}, when - now));
         }
         return 60;
@@ -293,7 +294,8 @@ void download(Client& license, Session session, HANDLE part, Control& control)
         try {
             Request http(L"GET", L"/v1/downloads/" + wide(session.authorization->challenge_id()) + L"/archive",
                 wide("Range: " + range + "\r\nX-Apology-Request: " + proof.request_id + "\r\nX-Apology-Time: " +
-                    proof.timestamp + "\r\nX-Apology-Proof: " + proof.proof + "\r\nAccept-Encoding: identity\r\n"));
+                    proof.timestamp + "\r\nX-Apology-Proof: " + proof.proof +
+                    "\r\nX-Apology-Max-Retry-After: 300\r\nAccept-Encoding: identity\r\n"));
             if (http.status == 429 || (http.status == 503 && failure(http) != "DOWNLOADS_DISABLED")) {
                 require(++server_retries <= 6, L"Сервер скачивания временно недоступен. Загрузка сохранена. Попробуйте позже.");
                 control.wait(http.retry_after(session.authorization->server_time()), L"Сервер загрузки просит подождать");
@@ -358,6 +360,10 @@ void offline_transfer(HANDLE part, Count size, const std::string& digest, const 
     bool interrupted = false;
     std::future<void> resumed;
     control.report = [&](const Status& current) {
+        if (mode == L"quota-wait" && current.detail.find(L"Повтор через 300 с.") != std::wstring::npos) {
+            interrupted = true;
+            control.cancelled = true;
+        }
         if (!interrupted && current.received && current.received < current.total) {
             interrupted = true;
             if (mode == L"cancel") control.cancelled = true;
@@ -368,9 +374,10 @@ void offline_transfer(HANDLE part, Count size, const std::string& digest, const 
         }
     };
     try { download(license, {{"0.0.1-test", digest, size}, 32 * 1024 * 1024, 900, std::make_shared<Grant>()}, part, control); }
-    catch (const Cancelled&) { require(mode == L"cancel" && interrupted, L"Cancellation was unexpected"); return; }
+    catch (const Cancelled&) { require((mode == L"cancel" || mode == L"quota-wait") && interrupted, L"Cancellation was unexpected"); return; }
     if (resumed.valid()) resumed.get();
-    require(mode != L"cancel" && (interrupted || mode == L"cached"), L"The WinHTTP transfer did not exercise the requested interruption");
+    require(mode != L"cancel" && mode != L"quota-wait" && (interrupted || mode == L"cached"),
+        L"The WinHTTP transfer did not exercise the requested interruption");
 }
 #endif
 }
