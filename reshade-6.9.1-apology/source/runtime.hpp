@@ -374,6 +374,7 @@ namespace reshade
 		std::unique_ptr<ini_file> _vulkan_variant_preset;
 		bool _vulkan_swapchain_suspended = false;
 		bool _vulkan_effect_size_changed = false;
+		std::chrono::steady_clock::time_point _vulkan_effect_size_ready_at;
 		bool _force_load_all_effects = false;
 		bool _vulkan_variant_dirty = false;
 		api::format _stencil_format = api::format::unknown;
