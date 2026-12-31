@@ -76,9 +76,17 @@ fs::path self()
     return value;
 }
 
+std::wstring win_path(const fs::path& path)
+{
+    auto native = fs::path(path).make_preferred().wstring();
+    if (native.size() < 248 || !path.is_absolute() || native.rfind(LR"(\\?\)", 0) == 0) return native;
+    if (native.rfind(LR"(\\)", 0) == 0) return LR"(\\?\UNC\)" + native.substr(2);
+    return LR"(\\?\)" + native;
+}
+
 bool plain(const fs::path& path, bool directory)
 {
-    const auto attributes = GetFileAttributesW(path.c_str());
+    const auto attributes = GetFileAttributesW(win_path(path).c_str());
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         const auto code = GetLastError();
         require(code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND, L"Windows отказала в доступе к файлам установки.");
@@ -94,7 +102,7 @@ void directories(const fs::path& path, bool create)
     if (path.empty() || path == path.root_path()) return;
     directories(path.parent_path(), create);
     if (plain(path, true)) return;
-    if (create) require(CreateDirectoryW(path.c_str(), nullptr) || (GetLastError() == ERROR_ALREADY_EXISTS && plain(path, true)),
+    if (create) require(CreateDirectoryW(win_path(path).c_str(), nullptr) || (GetLastError() == ERROR_ALREADY_EXISTS && plain(path, true)),
         L"Не удалось создать папку. Выберите каталог, доступный для записи.");
 }
 
@@ -102,7 +110,7 @@ Handle open_read(const fs::path& path)
 {
     directories(path.parent_path(), false);
     require(plain(path, false), L"В папке установки отсутствует необходимый файл.");
-    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+    Handle file(CreateFileW(win_path(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
     BY_HANDLE_FILE_INFORMATION info{};
     require(file.valid() && GetFileInformationByHandle(file, &info) &&

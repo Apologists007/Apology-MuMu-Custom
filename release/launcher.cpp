@@ -14,6 +14,7 @@
 #include <sodium.h>
 #include <apology/obfuscation.hpp>
 #include "network-compat.hpp"
+#include "components.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -82,15 +83,15 @@ private:
 unsigned long long file_size(HANDLE file, const fs::path &path)
 {
     LARGE_INTEGER size{};
-    if (!GetFileSizeEx(file, &size) || size.QuadPart <= 0)
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0)
         file_error(path, L"Не удалось определить размер файла.");
     return size.QuadPart;
 }
 
-std::vector<unsigned char> read_small(HANDLE file, const fs::path &path)
+std::vector<unsigned char> read_small(HANDLE file, const fs::path &path, size_t limit = 65536)
 {
     const auto size = file_size(file, path);
-    if (size > 65536)
+    if (size > limit)
         file_error(path, L"Служебный файл слишком велик.");
     std::vector<unsigned char> bytes(static_cast<size_t>(size));
     DWORD received = 0;
@@ -141,6 +142,7 @@ fs::path reshade_root()
     return fs::path(data.get()) / L"ReShade";
 }
 
+#ifndef APOLOGY_NETWORK_RELEASE
 void verify_vulkan_layer(const fs::path &layer_path, VerifiedFiles &held)
 {
     DWORD enabled = 1;
@@ -155,8 +157,9 @@ void verify_vulkan_layer(const fs::path &layer_path, VerifiedFiles &held)
     if (layer.at("name") != "VK_LAYER_reshade" || layer.at("library_path") != ".\\ReShade64.dll")
         file_error(layer_path, L"Регистрация слоя Vulkan указывает на другой компонент ReShade.");
 }
+#endif
 
-APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &reshade, VerifiedFiles &held, bool maintenance = false)
+APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &reshade, VerifiedFiles &held)
 {
     // Keep the update gate and verified files open through CreateProcess.
     held.open(client / L"Apology.update.lock");
@@ -179,8 +182,6 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
         const auto &entry = files[index];
         if (entry.at("root") != expected.root || entry.at("path") != expected.path)
             file_error(path, L"Подписанный манифест содержит неожиданный список файлов.");
-        if (maintenance && std::string_view(expected.path) != "ApologyUpdater.exe" &&
-            std::string_view(expected.path) != "ApologyLauncher.exe") continue;
         const fs::path target = (std::string_view(expected.root) == "client" ? client : reshade) / expected.wide_path;
 #ifdef APOLOGY_NETWORK_RELEASE
         verify_file(held.open(target), target, entry, expected.path);
@@ -189,7 +190,20 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
 #endif
     }
 #ifdef APOLOGY_NETWORK_RELEASE
-    if (maintenance) return;
+    namespace components = apology::components;
+    const auto catalog_path = client / components::wide_filename;
+    const auto catalog_data = read_small(held.open(catalog_path), catalog_path, components::manifest_limit);
+    const auto catalog = components::parse(
+        {reinterpret_cast<const char*>(catalog_data.data()), catalog_data.size()}, release_key);
+    if (catalog.version != version)
+        file_error(catalog_path, L"Инвентарь компонентов предназначен для другой версии Apology.");
+    for (const auto &[name, file] : catalog.files) {
+        if (name.rfind("ApologyModules/", 0) != 0) continue;
+        const auto path = client / fs::u8path(name);
+        const auto handle = held.open(path);
+        if (file_size(handle, path) != file.bytes) file_error(path, L"Размер модуля отличается от подписанного выпуска.");
+        verify_file(handle, path, Json{{"bytes", file.bytes}, {"sha256", file.sha256}});
+    }
     const auto layer_path = client / L"ApologyVulkan" / L"ReShade64.json";
     const auto data = read_small(held.open(layer_path), layer_path);
     const auto layer = Json::parse(data).at("layer");
@@ -201,10 +215,18 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
 }
 
 #ifdef APOLOGY_NETWORK_RELEASE
-void start_updater(const fs::path &client)
+void start_updater(const fs::path &client, bool diagnostics = false)
 {
-    const auto updater = client / L"ApologyUpdater.exe";
-    auto command = L"\"" + updater.wstring() + L"\" --ota";
+    namespace components = apology::components;
+    const auto name = diagnostics ? "ApologyUpdater.exe" : components::bootstrap;
+    const auto updater = client / fs::u8path(name);
+    const auto inventory = client / components::wide_filename;
+    VerifiedFiles held;
+    const auto data = read_small(held.open(inventory), inventory, components::manifest_limit);
+    const auto catalog = components::parse({reinterpret_cast<const char*>(data.data()), data.size()}, release_key);
+    const auto& expected = catalog.files.at(name);
+    verify_file(held.open(updater), updater, Json{{"bytes", expected.bytes}, {"sha256", expected.sha256}});
+    auto command = L"\"" + updater.wstring() + (diagnostics ? L"\" --diagnostics" : L"\" --boot-ota");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -212,6 +234,7 @@ void start_updater(const fs::path &client)
         client.c_str(), &startup, &process))
         throw LaunchError{ L"Windows не удалось открыть обновление Apology." };
     CloseHandle(process.hThread);
+    if (diagnostics) WaitForSingleObject(process.hProcess, INFINITE);
     CloseHandle(process.hProcess);
 }
 #endif
@@ -242,13 +265,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     const bool verify_only = args == L"--verify-only";
 #ifdef APOLOGY_NETWORK_RELEASE
     const bool updates = args == L"--updates";
+    const bool diagnostics = args == L"--diagnostics";
 #else
     const bool updates = false;
+    const bool diagnostics = false;
 #endif
     std::wstring error;
     try
     {
-        if (!args.empty() && !verify_only && !updates)
+        if (!args.empty() && !verify_only && !updates && !diagnostics)
             throw LaunchError{ L"Неподдерживаемые аргументы запуска Apology." };
         if (sodium_init() < 0)
             throw LaunchError{ L"Не удалось инициализировать проверку подписи." };
@@ -264,11 +289,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
         const bool pending = GetFileAttributesW(journal.c_str()) != INVALID_FILE_ATTRIBUTES;
         if (pending && verify_only)
             throw LaunchError{ L"Ожидается восстановление незавершённого обновления Apology." };
+        if (diagnostics) {
+            if (pending) throw LaunchError{ L"Сначала восстановите прерванное обновление Apology." };
+            start_updater(client, true);
+            return 0;
+        }
         if (updates || pending) {
-            verify_release(client, reshade_root(), held, true);
             start_updater(client);
             return 0;
         }
+        if (GetFileAttributesW((client / L".apology-setup/system-readiness-pending").c_str()) != INVALID_FILE_ATTRIBUTES)
+            throw LaunchError{ L"Завершите проверку системных компонентов в мастере установки Apology." };
 #endif
         verify_release(client, reshade_root(), held);
         if (!verify_only)

@@ -55,6 +55,7 @@ private:
 
 enum class Mode { install, update, repair, remove };
 struct Release { std::string version, digest; Count size; };
+struct LocalPackage { fs::path manifest, archive; };
 struct Session {
     Release release;
     Count block;
@@ -67,6 +68,7 @@ std::string utf8(const std::wstring& text);
 fs::path known(REFKNOWNFOLDERID id);
 fs::path self();
 void require(bool condition, const wchar_t* message);
+std::wstring win_path(const fs::path& path);
 bool plain(const fs::path& path, bool directory);
 void directories(const fs::path& path, bool create);
 Handle open_read(const fs::path& path);
@@ -83,14 +85,17 @@ const std::vector<std::string>& managed();
 
 Client license_client();
 void confirm_license(Client& license, Control& control);
+void activate_local_package(Client& license, std::optional<std::string> key, Control& control);
+Release package_manifest(const std::string& token);
 Session authorize(Client& license, std::optional<std::string> key, Control& control,
                   const std::optional<std::string>& version = std::nullopt);
 void download(Client& license, Session session, HANDLE part, Control& control);
 void provision_engine(const fs::path& target, const fs::path& work, Control& control, HWND owner);
-void extract_update(HANDLE archive, const fs::path& stage, Control& control);
+void extract_update(HANDLE archive, const fs::path& stage, Control& control, bool components = false);
 void extract(HANDLE archive, const fs::path& stage, Control& control);
 void extract_factory(HANDLE archive, const fs::path& stage, Control& control, const std::vector<std::string>& files);
 int install_factory_engine(const fs::path& executable);
+int install_pawnio(const fs::path& executable);
 bool remove_factory_desktop_shortcut();
 void install(const fs::path& target, const fs::path& stage, const Release& release, Mode mode, Control& control);
 void uninstall(const fs::path& target, bool keep, Control& control);
@@ -98,9 +103,16 @@ void preflight(const fs::path& target, Mode mode);
 void register_installation(const fs::path& target, const std::string& version);
 void unregister_installation(const fs::path& target);
 void launch(const fs::path& target);
-std::string recover_update(const fs::path& target);
+std::string recover_update(const fs::path& target, bool repair = false);
+bool boot_client(bool updates);
+bool check_components(const fs::path& target, const std::string& version, Control& control);
+void apply_repair(const fs::path& target, const Session& session, const std::string& version, Control& control);
 std::string update_version(const Release& release, const std::string& base);
 void commit_update(const fs::path& target, const fs::path& stage, const std::string& base, const std::string& next, Control& control);
 void apply_update(const fs::path& target, const Session& session, const std::string& base, Control& control);
-void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner);
+int diagnostics(const fs::path& target);
+Handle verify_diagnostic_script(const fs::path& target, const fs::path& relative);
+std::string diagnostic_request(const std::string& action, const std::string& request, const std::string& report);
+void work(const fs::path& target, Mode mode, std::optional<Session> session, bool keep, Control& control, HWND owner,
+          const std::optional<LocalPackage>& local = std::nullopt);
 }

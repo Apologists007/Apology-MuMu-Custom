@@ -44,8 +44,9 @@ struct Request {
     Internet request;
     DWORD status = 0;
 
-    Request(const wchar_t* method, const std::wstring& path, const std::wstring& headers, std::string data = {})
-        : request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
+    Request(const wchar_t* method, const std::wstring& path, const std::wstring& headers, std::string data = {},
+            Endpoint destination = endpoint())
+        : target(destination), request(WinHttpOpenRequest(connection, method, path.c_str(), nullptr, WINHTTP_NO_REFERER,
               WINHTTP_DEFAULT_ACCEPT_TYPES, target.flags))
     {
         DWORD disable = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
@@ -157,14 +158,12 @@ Release verify_manifest(const Json& session)
 }
 }
 
-#ifdef APOLOGY_SETUP_TESTS
-Release audit_manifest(const std::string& token)
+Release package_manifest(const std::string& token)
 {
     const auto envelope = protocol::envelope(token, "apology-release-v1", 16384);
     const auto claims = protocol::parse({reinterpret_cast<const char*>(envelope.payload.data()), envelope.payload.size()}, 4096);
     return verify_manifest(Json{{"manifest", token}, {"version", claims.at("version")}});
 }
-#endif
 
 Client license_client()
 {
@@ -177,6 +176,29 @@ Client license_client()
     return Client(std::move(config));
 }
 
+std::string diagnostic_request(const std::string& action, const std::string& request, const std::string& report)
+{
+    auto client = license_client();
+    const auto grant = client.authorize_download().get();
+    if (!grant.online_verified || !grant.download) throw Error{license_error(grant)};
+    const auto proof = grant.download->diagnostics_proof(action, request, report);
+    const Json payload{{"challenge_id", grant.download->challenge_id()},
+        {"request_id", request == "-" ? Json(nullptr) : Json(request)}, {"proof", proof},
+        {"report", report.empty() ? Json(nullptr) : Json::parse(report)}};
+    const std::wstring origin = production_origin;
+    URL_COMPONENTS url{};
+    url.dwStructSize = sizeof(url);
+    url.dwHostNameLength = static_cast<DWORD>(-1);
+    require(WinHttpCrackUrl(origin.c_str(), 0, 0, &url) && url.nScheme == INTERNET_SCHEME_HTTPS,
+        L"Адрес службы диагностики недоступен.");
+    const std::wstring host(url.lpszHostName, url.dwHostNameLength);
+    const Request answer(L"POST", L"/v1/diagnostics/" + wide(action), L"Content-Type: application/json\r\n",
+        payload.dump(), {host.c_str(), url.nPort, WINHTTP_FLAG_SECURE});
+    if (answer.status == 404 && action == "pending") return R"({"request":null})";
+    require(answer.status == 200, L"Служба диагностики отклонила запрос или временно недоступна.");
+    return answer.body();
+}
+
 void confirm_license(Client& license, Control& control)
 {
     control.checkpoint();
@@ -185,6 +207,14 @@ void confirm_license(Client& license, Control& control)
     if (result.status != sdk::Status::allowed || !result.online_verified || !(result.features & sdk::feature_bit(sdk::Feature::core)))
         throw Error{license_error(result)};
     control.checkpoint();
+}
+
+void activate_local_package(Client& license, std::optional<std::string> key, Control& control)
+{
+    control.checkpoint();
+    const auto result = license.authorize_download(std::move(key)).get();
+    if (result.status != sdk::Status::allowed || !result.online_verified || !result.download)
+        throw Error{license_error(result)};
 }
 
 Session authorize(Client& license, std::optional<std::string> key, Control& control, const std::optional<std::string>& version)
@@ -218,7 +248,8 @@ Session authorize(Client& license, std::optional<std::string> key, Control& cont
                 L"Сервер вернул неподдерживаемый ответ.");
             const auto session = protocol::parse(http.body(), 16384);
             protocol::fields(session, {"session_id", "expires_at", "version", "manifest", "max_range_bytes"});
-            require(protocol::id(session.at("session_id")) == grant->challenge_id() && (!version || ota_lookup || session.at("version") == *version),
+            require(protocol::id(session.at("session_id")) == grant->challenge_id() &&
+                (!version || ota_lookup || *version == "0.0.0-full2" || session.at("version") == *version),
                 L"Получен ответ для другой сессии загрузки.");
             const auto expires = protocol::integer(session.at("expires_at"), grant->server_time() + 1, grant->server_time() + 930);
             const auto block = static_cast<Count>(protocol::integer(session.at("max_range_bytes"), 1, 32 * 1024 * 1024));
@@ -319,6 +350,7 @@ void offline_transfer(HANDLE part, Count size, const std::string& digest, const 
         const std::string& challenge_id() const override { return id; }
         std::string session_proof(const std::optional<std::string>&) const override { return {}; }
         sdk::DownloadHeaders archive_proof(const std::string&) const override { return {protocol::new_challenge_id(), "1", "test"}; }
+        std::string diagnostics_proof(const std::string&, const std::string&, const std::string&) const override { return {}; }
         std::int64_t server_time() const override { return 1; }
     };
     Control control;

@@ -288,6 +288,18 @@ public:
 
     Time server_time() const override { return issued_ + (windows_clock().monotonic_ms - tick_) / ms; }
 
+    std::string diagnostics_proof(const std::string& action, const std::string& request,
+                                  const std::string& report) const override
+    {
+        const bool pending = action == "pending";
+        require((pending || action == "accept" || action == "decline" || action == "upload") &&
+            (pending ? request == "-" : id(Json(request)) == request) &&
+            (action == "upload" ? !report.empty() && report.size() <= 60000 : report.empty()), Status::invalid_input);
+        const auto digest = sha256(report);
+        return key_.proof("APOLOGY-DIAGNOSTICS-V1\n" + aud_ + "\n" + challenge_ + "\n" + action + "\n" +
+            request + "\n" + (report.empty() ? "-" : b64(digest.data(), digest.size())));
+    }
+
 private:
     Device key_;
     std::string aud_, challenge_;

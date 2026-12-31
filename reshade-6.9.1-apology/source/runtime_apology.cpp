@@ -39,7 +39,7 @@ static fs::path apology_profile()
 		const fs::path current = fs::path(app_data) / L"Apology";
 		const fs::path legacy = fs::path(app_data) / L"XantaresSettingsLab";
 		std::error_code ec;
-		if (!fs::is_directory(current, ec) && fs::is_directory(legacy, ec))
+		if (!fs::is_regular_file(current / L"profiles.ini", ec) && fs::is_regular_file(legacy / L"profiles.ini", ec))
 			return legacy / L"profiles.ini";
 		return current / L"profiles.ini";
 	}

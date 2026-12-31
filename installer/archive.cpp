@@ -1,5 +1,6 @@
 #include "setup.hpp"
 #include "setup_config.hpp"
+#include "../release/components.hpp"
 #define MINIZ_NO_ARCHIVE_APIS
 #define MINIZ_NO_STDIO
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
@@ -43,33 +44,37 @@ std::string name_at(HANDLE file, Count offset, unsigned count)
 }
 
 std::map<Count, Entry> table(HANDLE archive, std::vector<std::string> required,
-                             std::vector<std::string> allowed)
+                             std::vector<std::string> allowed, bool component_paths = false)
 {
     const auto size = length(archive);
     require(size >= 22, malformed);
     const auto tail = at(archive, size - 22, 22);
     const auto count = le(tail, 10);
     require(le(tail, 0, 4) == 0x06054b50 && !le(tail, 4, 4) && count == le(tail, 8) &&
-        count >= 1 && count <= allowed.size() && !le(tail, 20), malformed);
+        count >= 1 && count <= (component_paths ? apology::components::file_limit + 2 : allowed.size()) &&
+        !le(tail, 20), malformed);
     const Count central = le(tail, 16, 4);
     require(central + le(tail, 12, 4) == size - 22, malformed);
     Count pos = central, expanded = 0;
     std::map<Count, Entry> entries;
+    std::set<std::string> seen;
     for (unsigned i = 0; i < count; ++i) {
         const auto record = at(archive, pos, 46);
         require(le(record, 0, 4) == 0x02014b50 && !le(record, 34), malformed);
         const auto name_size = le(record, 28);
         const auto name = name_at(archive, pos + 46, name_size);
         const auto found = std::find(allowed.begin(), allowed.end(), name);
-        require(found != allowed.end(), L"Архив содержит неожиданный, повторяющийся или небезопасный путь.");
-        allowed.erase(found);
+        require((found != allowed.end() || (component_paths && apology::components::path_allowed(name))) &&
+            seen.insert(apology::components::folded(name)).second,
+            L"Архив содержит неожиданный, повторяющийся или небезопасный путь.");
+        if (found != allowed.end()) allowed.erase(found);
         required.erase(std::remove(required.begin(), required.end(), name), required.end());
         const auto attrs = le(record, 38, 4);
         const auto type = (attrs >> 16) & 0170000;
         require((!type || type == 0100000) && !(attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)), malformed);
         Entry info{name, le(record, 42, 4), 0, le(record, 20, 4), le(record, 24, 4), le(record, 10),
             le(record, 8), le(record, 16, 4)};
-        require(info.size && info.compressed && info.header < central && info.size <= max_expanded &&
+        require((info.compressed || !info.size) && info.header < central && info.size <= max_expanded &&
             (info.method == 0 || info.method == 8) && !(info.flags & ~0x080e) &&
             (info.method != 0 || info.compressed == info.size), malformed);
         expanded += info.size;
@@ -162,8 +167,12 @@ void extract_entries(HANDLE archive, const fs::path& stage, Control& control,
         const auto& item = pair.second;
         const auto path = stage / wide(item.name);
         directories(path.parent_path(), true);
-        Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
-        require(file.valid(), L"Не удалось создать безопасный файл распаковки.");
+        Handle file(CreateFileW(win_path(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        if (!file.valid()) {
+            const auto error = GetLastError();
+            throw Error{L"Не удалось создать файл распаковки. Код Windows " + std::to_wstring(error) +
+                L".\n" + path.wstring()};
+        }
         expand(archive, item, file, control);
     }
 }
@@ -175,13 +184,23 @@ void extract(HANDLE archive, const fs::path& stage, Control& control)
     auto allowed = required;
     if (!delivery_test) {
         required.pop_back(); // Updater is optional in older full packages.
-        allowed.insert(allowed.end(), {"EngineSetup.exe", "FactoryClient.zip", "FactorySHA256SUMS.txt"});
+        allowed.insert(allowed.end(), {"EngineSetup.exe", "FactoryClient.zip", "FactorySHA256SUMS.txt",
+            "ApologyDefaults.zip", "ApologyDefaults.inventory.json", "ApologyBootstrap.exe",
+            "Apology.components", "ApologyModules.zip"});
     }
     extract_entries(archive, stage, control, table(archive, required, allowed));
 }
 
-void extract_update(HANDLE archive, const fs::path& stage, Control& control)
+void extract_update(HANDLE archive, const fs::path& stage, Control& control, bool components)
 {
+    if (components) {
+        const std::vector<std::string> metadata = {"Apology.release", apology::components::filename};
+        const auto entries = table(archive, metadata, metadata, true);
+        for (const auto& entry : entries)
+            require(entry.second.size <= apology::components::archive_limit, L"Компонент OTA слишком велик.");
+        extract_entries(archive, stage, control, entries);
+        return;
+    }
     const auto& files = managed();
     std::vector<std::string> allowed(files.begin(), files.begin() + 4);
     allowed.push_back("Apology.release");

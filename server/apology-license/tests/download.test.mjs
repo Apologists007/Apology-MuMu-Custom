@@ -84,7 +84,9 @@ test("private R2 delivery through named Service Binding", async t => {
   const budgets=await Promise.all([register(fake("2.0.0-test",4_000_000_000)),register(fake("2.0.1-test",4_000_000_000))]);
   assert.deepEqual(budgets.map(r=>r.status).sort(),[201,409]);
   await status(patch("/releases/"+release.id,{state:"published",expected_revision:release.revision}),409);
-  const stored=await bucket.put(`releases/${release.version}/${release.sha256}.zip`,file,{storageClass:"Standard"});
+  const upload=await bucket.createMultipartUpload("releases/"+release.version+"/"+release.sha256+".zip",{storageClass:"Standard"});
+  const stored=await upload.complete([await upload.uploadPart(1,file)]);
+  assert.match(stored.etag,/^[a-f0-9]{32}-1$/);
   release=await json(patch("/releases/"+release.id+"/seal",{etag:stored.etag,expected_revision:release.revision}),200);
   release=await json(patch("/releases/"+release.id,{state:"published",expected_revision:release.revision}),200);
   activation=await exchange();
@@ -239,6 +241,35 @@ test("private R2 delivery through named Service Binding", async t => {
   assert.equal((await json(open(resumed.challenge, updateDevice, version),201)).version, version);
   const installer = await exchange(active.activation_id, updateDevice);
   assert.equal((await json(open(installer.challenge, updateDevice),201)).version, release.version);
+ });
+
+ await t.test("new installers and OTA choose compatible releases by version", async () => {
+  const publish = async (version, pilot_license_id) => {
+   const manifest = jws(keys.privateKey, kid, "apology-release-v1", {...payload, version});
+   let row = await json(adm("/releases","POST",{manifest,...(pilot_license_id ? {pilot_license_id} : {})}),201);
+   const object = await bucket.put("releases/"+version+"/"+row.sha256+".zip",file,{storageClass:"Standard"});
+   row = await json(patch("/releases/"+row.id+"/seal",{etag:object.etag,expected_revision:row.revision}),200);
+   await json(patch("/releases/"+row.id,{state:"published",expected_revision:row.revision}),200);
+  };
+  const normal = await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
+  const pilot = await json(adm("/licenses","POST",{customer_id:customer.id,grants:[grant]}),201);
+  await publish("102.0.10-ota.102.0.6");
+  await publish("102.0.7-ota.102.0.6");
+  await publish("102.0.11-ota.102.0.6",pilot.license.id);
+  await publish("102.0.10");
+  await publish("102.0.10-repair");
+  const device = ec(), pilotDevice = ec();
+  const active = await exchange(undefined,device,normal);
+  const picked = await json(open(active.challenge,device,"102.0.6-ota"),201);
+  assert.equal(picked.version,"102.0.10-ota.102.0.6");
+  const installer = await exchange(active.activation_id,device);
+  assert.equal((await json(open(installer.challenge,device,"0.0.0-full2"),201)).version,"102.0.10");
+  const legacy = await exchange(active.activation_id,device);
+  assert.equal((await json(open(legacy.challenge,device),201)).version,release.version);
+  const repair = await exchange(active.activation_id,device);
+  assert.equal((await json(open(repair.challenge,device,"102.0.10-repair"),201)).version,"102.0.10-repair");
+  const scope = await exchange(undefined,pilotDevice,pilot);
+  assert.equal((await json(open(scope.challenge,pilotDevice,"102.0.6-ota"),201)).version,"102.0.11-ota.102.0.6");
  });
 });
 

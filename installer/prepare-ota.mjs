@@ -4,9 +4,16 @@ import {createPrivateKey, createPublicKey, verify} from 'node:crypto';
 import {lstat, mkdir, readFile, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 import {fileDigest, signPackage} from '../server/apology-license/scripts/release-package.mjs';
+import {catalogName, prepareComponents, trust} from './components.mjs';
 
 const [previous, next, output, publicConfig, keyFile] = process.argv.slice(2).map(value => resolve(value));
 if (!keyFile) throw Error('Usage: node installer/prepare-ota.mjs OLD_STAGE NEW_STAGE NEW_OUTPUT DELIVERY_PUBLIC PRIVATE_PEM');
+if (await stat(join(next,catalogName)).then(()=>true,error=>{
+    if(error.code==='ENOENT') return false;
+    throw error;
+})) {
+    console.log(JSON.stringify(await prepareComponents(previous,next,output,await trust(publicConfig,keyFile,output)),null,2));
+} else {
 const repository = resolve(import.meta.dirname, '..');
 for (const directory of [repository, output, previous, next])
     assert.ok(!keyFile.toLowerCase().startsWith(directory.toLowerCase() + sep), 'Keep the private key outside sources and artifacts');
@@ -44,6 +51,15 @@ async function signedStage(directory) {
     return {version, files};
 }
 
+async function defaultsDigest(directory) {
+    const filename = join(directory, 'ApologyDefaults.inventory.json');
+    try { return await fileDigest(filename); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+assert.equal(await defaultsDigest(previous), await defaultsDigest(next),
+    'A full release is required to add or change the factory defaults');
+
 const before = await signedStage(previous);
 const after = await signedStage(next);
 const oldParts = before.version.split('.').map(Number);
@@ -66,3 +82,4 @@ execFileSync('tar.exe', ['--format', 'zip', '--options', 'zip:compression=deflat
 assert.ok((await stat(archive)).size <= 128 * 1024 * 1024, 'OTA package exceeds the client size limit');
 const {payload} = await signPackage({version, archive, output: join(output, 'manifest.jws'), key, kid, aud});
 console.log(JSON.stringify({archive, files: changed, ...payload}, null, 2));
+}

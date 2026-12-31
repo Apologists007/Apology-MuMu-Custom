@@ -61,7 +61,7 @@ export async function prepareRelease(d: DB, env: Env, method: string, parts: str
  if (action === "seal") {
   exact(o, ["expected_revision", "etag"]);
   if (old.state !== "draft" || old.etag !== null) return conflict();
-  next.etag = str(o.etag, /^[a-f0-9]{32}$/);
+  next.etag = str(o.etag, /^[a-f0-9]{32}(?:-(?:[1-9][0-9]{0,3}|10000))?$/);
  } else {
   exact(o, ["expected_revision", "state"]);
   const transitions: Record<string, string[]> = {

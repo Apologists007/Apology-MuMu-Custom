@@ -11,16 +11,20 @@
 
 #include "panel.h"
 #include "sensitivity.h"
+#include "standoff_defaults.h"
+#include "android_setup.h"
 #include "appearance.h"
 #include "quickmenu.h"
 #include "cpu_optimization.h"
 #include "crosshair_runtime.h"
 #include "license_ui.h"
+#include "diagnostic_trace.h"
 
 class ResolutionEvents final : public QObject {
 public:
     ResolutionEvents(ApologyLicense &license, ApologyAppearance &appearance)
         : license(license), appearance(appearance) {
+        (new TrainingInstall(this))->start();
         quick.reticleLayer.nativeOff=[this] {
             return crosshair.matches(QJsonObject{{"Enabled",false}})==1;
         };
@@ -118,6 +122,7 @@ public:
     LicenseEvents() : appearance(this), license(this) {
         license.changed=[this] {
             if (!core && license.allows(ApologyLicense::Feature::core)) {
+                initializeStandoffControls();
                 core=std::make_unique<ResolutionEvents>(license,appearance);
                 core->applyRights();
                 qApp->installEventFilter(core.get());
@@ -174,6 +179,18 @@ public:
                             QMessageBox::warning(updates, QStringLiteral("Обновления Apology"),
                                 QStringLiteral("Не удалось открыть средство обновления."));
                     });
+                    if (client.exists("ApologyModules/Diagnostics/Apology-Input-Diagnostics.cmd")) {
+                        auto *support = new QPushButton(QStringLiteral("Диагностика Apology"),container);
+                        support->setObjectName("ApologyDiagnosticsButton");
+                        support->setAutoDefault(false);
+                        container->layout()->addWidget(support);
+                        connect(support,&QPushButton::clicked,this,[this,launcher] {
+                            if (!diagnosticTrace) {
+                                diagnosticTrace = new DiagnosticTrace(this);
+                                diagnosticTrace->start(launcher);
+                            }
+                        });
+                    }
                 }
             });
         }
@@ -192,6 +209,7 @@ private:
     ApologyAppearance appearance;
     ApologyLicense license;
     std::unique_ptr<ResolutionEvents> core;
+    QPointer<DiagnosticTrace> diagnosticTrace;
     bool offered=false;
 };
 

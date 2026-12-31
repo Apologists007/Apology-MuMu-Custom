@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$ProductionLicenseConfig,
     [Parameter(Mandatory)][string]$DeliveryPublicConfig,
     [string]$Obfuscator,
-    [switch]$OfflineTests
+    [switch]$OfflineTests,
+    [switch]$Uninstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,8 @@ $sdk = Join-Path $repo 'build/licensing'
 $sodium = Join-Path $sdk 'deps/libsodium/include'
 $json = Join-Path $repo '.local/licensing-deps'
 $miniz = Join-Path $repo 'reshade-6.9.1-apology/deps/fpng/src'
-$name = if ($OfflineTests) { 'ApologySetupTests' } else { 'ApologySetup' }
+$name = if ($Uninstaller) { 'ApologyUninstaller' } else { 'ApologySetup' }
+if ($OfflineTests) { $name += 'Tests' }
 $out = Join-Path $repo 'build/installer'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 & node.exe "$PSScriptRoot/config.mjs" $deliveryPublic "$out/setup_config.hpp" "$out/release-pin.hex"
@@ -31,15 +33,17 @@ try {
 
 Push-Location $out
 try {
-    & rc.exe /nologo "/I$repo" "/I$PSScriptRoot" /fo setup.res "$PSScriptRoot/setup.rc"
+    $resourceDefines = if ($Uninstaller) { @('/d','APOLOGY_UNINSTALLER') } else { @() }
+    & rc.exe /nologo "/I$repo" "/I$PSScriptRoot" @resourceDefines /fo "$name.res" "$PSScriptRoot/setup.rc"
     if ($LASTEXITCODE) { throw 'Installer resources failed' }
     $flags = @('/nologo', '/std:c++17', '/utf-8', '/EHsc', '/permissive-', '/W4', '/MT', '/O2', '/Gy',
         '/DNDEBUG', '/DUNICODE', '/D_UNICODE', '/DSODIUM_STATIC', '/guard:cf', "/I$out", "/I$sdk",
         "/I$repo/licensing/include", "/I$repo/licensing/src", "/external:I$json", "/external:I$miniz",
         "/external:I$sodium", '/external:W0')
     if ($OfflineTests) { $flags += '/DAPOLOGY_SETUP_TESTS' }
-    $sources = @('files.cpp','network.cpp','archive.cpp','install.cpp','window.cpp') | ForEach-Object { Join-Path $PSScriptRoot $_ }
-    & cl.exe @flags @sources setup.res "/Fe:$name.exe" /link /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /Brepro `
+    if ($Uninstaller) { $flags += '/DAPOLOGY_UNINSTALLER' }
+    $sources = @('files.cpp','network.cpp','archive.cpp','install.cpp','diagnostics.cpp','window.cpp') | ForEach-Object { Join-Path $PSScriptRoot $_ }
+    & cl.exe @flags @sources "$name.res" "/Fe:$name.exe" /link /SUBSYSTEM:WINDOWS /INCREMENTAL:NO /Brepro `
         /MANIFEST:NO /CETCOMPAT /guard:cf /OPT:REF,ICF "$sdk/apology-licensing.lib" `
         bcrypt.lib ncrypt.lib crypt32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib user32.lib gdi32.lib gdiplus.lib `
         dwmapi.lib comctl32.lib shlwapi.lib uuid.lib

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "defaults_path.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
@@ -224,6 +226,8 @@ public:
         target=pid;
         if (!pid) {status=QStringLiteral("PresentMon: PID игрового окна не найден.");return;}
         exe=QCoreApplication::applicationDirPath()+"/performance/PresentMon.exe";
+        if (!QFileInfo(exe).isFile() && verifyDefaultFiles("performance/"))
+            exe=defaultAsset("performance/PresentMon.exe");
         if (!QFileInfo(exe).isFile() || !temp.isValid()) {
             status=QStringLiteral("PresentMon не установлен; доступны только интервальные метрики.");return;
         }

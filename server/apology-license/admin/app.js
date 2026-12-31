@@ -83,12 +83,66 @@ function productPanel(license, product) {
 }
 function rotate(l){confirmEdit("Перевыпустить ключ",()=>{fields.append(el("p",null,"Предыдущий код больше не подойдёт для активации. Состояние прав и привязки устройств сохранятся."));let r=reason();return ()=>({expected_revision:l.revision,reason:r.value})},(data,k)=>api("/licenses/"+l.id+"/rotate-key","POST",data,k))}
 function reset(a){confirmEdit("Сбросить устройство",()=>{fields.append(el("p",null,"Старое устройство останется заблокированным для повторной активации тем же ключом устройства."));let r=reason();return ()=>({expected_revision:a.revision,reason:r.value})},(data,k)=>api("/activations/"+a.id+"/reset","POST",data,k))}
+const diagnosticStates={pending:"Ожидает согласия",accepted:"Замер разрешён",declined:"Пользователь отказался",cancelled:"Отменён",expired:"Срок истёк",uploaded:"Отчёт получен"};
+function deviceActions(device){
+ const actions=el("div","toolbar");
+ if(device.state==="active")actions.append(btn("Сбросить",()=>reset(device),"danger"));
+ if(device.product==="apology.windows")actions.append(btn("Диагностика",()=>{
+  current={type:"diagnostics",device,license:current.id};return refresh();
+ }));
+ return actions;
+}
+function requestDiagnostic(device){
+ confirmEdit("Запросить диагностику",()=>{
+  fields.append(el("p",null,"Запрос действует 24 часа. Пользователь отдельно подтвердит замер и отправку."));
+  const why=reason();return ()=>({activation_id:device.id,reason:why.value});
+ },(data,key)=>api("/diagnostics","POST",data,key),"Создать запрос");
+}
+function diagnosticReportView(data){
+ const view=panel("Отчёт · "+date(data.uploaded_at));
+ const report=data.report;
+ if(!report){view.append(el("p",null,"Отчёт больше недоступен."));return view;}
+ const readiness={ready:"Готова",warning:"Есть замечания",missing:"Нет проверки",unknown:"Неизвестно"};
+ view.append(el("p",null,"Версия "+report.version+" · установка: "+readiness[report.installation]+" · Android: "+({connected:"подключён",unavailable:"недоступен",unknown:"неизвестно"})[report.guest]));
+ const table=el("table","diagnostic-table"),head=el("thead"),header=el("tr"),body=el("tbody");
+ for(const label of ["Экран","Windows","Qt","Android","Курсор и оверлей"]){const cell=el("th",null,label);cell.scope="col";header.append(cell);}
+ head.append(header);table.append(head,body);
+ const count=value=>value===null?"Нет данных":String(value);
+ for(const phase of report.phases){
+  const line=el("tr"),app=phase.app==="training"?"Training":"Google Play / Настройки";
+  for(const value of [app,"Замеры ЛКМ: "+count(phase.held),"Нажатия: "+count(phase.qt_down)+" · отпускания: "+count(phase.qt_up),
+   "События: "+count(phase.guest_down)+" · касания: "+count(phase.dispatch_touch)+" · "+({ok:"evdev доступен",permission_limited:"evdev ограничен",unavailable:"evdev недоступен"})[phase.guest_access],
+   ({inside:"Внутри области",outside:"Вне области",unknown:"Область не определена"})[phase.viewport]+" · "+({active:"Оверлей активен",clear:"Оверлей не активен",unknown:"Статус оверлея неизвестен"})[phase.overlay]])line.append(el("td",null,value));
+  body.append(line);
+ }
+ if(report.phases.length){const scroll=el("div","diagnostic-scroll");scroll.append(table);view.append(scroll);}
+ else view.append(el("p",null,"Замер ввода не состоялся."));
+ return view;
+}
+async function diagnosticDevice(context,g){
+ const {device,license}=context;
+ $("#title").textContent="Диагностика Windows → Qt → Android";$("#sub").textContent=device.id;
+ const toolbar=el("div","toolbar"),report=el("div"),history=el("div","list");
+ toolbar.append(btn("← К лицензии",()=>{current={type:"license",id:license};return refresh();}),btn("Обновить статусы",refresh));
+ if(device.state==="active")toolbar.append(btn("Запросить отчёт",()=>requestDiagnostic(device),"primary"));
+ const section=panel("История запросов");section.append(history);content.append(toolbar,report,section);
+ await appendPages(history,"/diagnostics/history/"+device.id,item=>{
+  const controls=el("div","toolbar");
+  if(item.has_report)controls.append(btn("Открыть отчёт",async()=>{const detail=await api("/diagnostics/"+item.id);if(g===generation)report.replaceChildren(diagnosticReportView(detail));}));
+  if(item.state==="pending"||item.state==="accepted")controls.append(btn("Отменить",()=>{
+   confirmEdit("Отменить запрос",()=>{const why=reason();return ()=>({reason:why.value});},(data,key)=>api("/diagnostics/"+item.id+"/cancel","POST",data,key),"Отменить запрос");
+  }));
+  const info="Создан "+date(item.created_at)+(item.uploaded_at?" · получен "+date(item.uploaded_at):" · до "+date(item.expires_at));
+  return row(diagnosticStates[item.state]||item.state,info+(item.state==="uploaded"&&!item.has_report?" · срок хранения истёк":""),controls);
+ },g);
+}
 async function appendPages(parent,path,render,guard){let cursor=null;const more=btn("Показать ещё",load);async function load(){let url=path+(cursor?(path.includes("?")?"&":"?")+"cursor="+encodeURIComponent(cursor):"");let res=await api(url);if(guard!==generation)return;more.remove();for(let x of res.items)parent.append(render(x));cursor=res.next_cursor;if(cursor)parent.append(more);else if(!parent.children.length)parent.append(el("div","empty","Нет записей"))}await load()}
 function back(){return btn("← Назад",()=>{current=null;refresh()},"back")}
 async function refresh(){let g=++generation;content.replaceChildren();$("#connection").textContent="Подключено";$("#create").hidden=true;$("#sub").textContent="";$("#title").textContent=({customers:"Покупатели",licenses:"Лицензии",policies:"Версии клиента",releases:"Релизы",audit:"Журнал операций"})[tab];
  try{
  if(current?.type==="customer"){let c=await api("/customers/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent=c.reference;let p=panel("Покупатель");p.append(el("p",null,(c.email||"Email не указан")+" · "+statuses[c.state]),btn("Изменить",()=>editCustomer(c)),btn("Выдать лицензию",()=>issue(c),"primary"));content.append(p);let list=el("div","list");content.append(list);await appendPages(list,"/licenses?customer_id="+c.id,licenseRow,g);return}
- if(current?.type==="license"){let l=await api("/licenses/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent="Лицензия";$("#sub").textContent=l.id;for(let product of Object.keys(features))content.append(productPanel(l,product));let p=panel("Продажный код");p.append(el("p",null,"Перевыпуск заменяет код. Доступом к каждому продукту можно управлять выше."),btn("Перевыпустить ключ",()=>rotate(l),"danger"));content.append(p);let devices=panel("Устройства");content.append(devices);let list=el("div","list");devices.append(list);await appendPages(list,"/licenses/"+l.id+"/activations",a=>row(names[a.product]+" · "+a.provider,statuses[a.state]+" · "+a.device_thumbprint.slice(0,16)+"… · "+date(a.last_exchange_at),a.state==="active"?btn("Сбросить",()=>reset(a),"danger"):null),g);return}
+ if(current?.type==="license"){let l=await api("/licenses/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent="Лицензия";$("#sub").textContent=l.id;for(let product of Object.keys(features))content.append(productPanel(l,product));let p=panel("Продажный код");p.append(el("p",null,"Перевыпуск заменяет код. Доступом к каждому продукту можно управлять выше."),btn("Перевыпустить ключ",()=>rotate(l),"danger"));content.append(p);let devices=panel("Устройства");content.append(devices);let list=el("div","list");devices.append(list);await appendPages(list,"/licenses/"+l.id+"/activations",a=>row(names[a.product]+" · "+a.provider,statuses[a.state]+" · "+a.device_thumbprint.slice(0,16)+"… · "+date(a.last_exchange_at),deviceActions(a)),g);return}
+ if(current?.type==="diagnostics"){await diagnosticDevice(current,g);return}
  if(current?.type==="downloads"){
   content.append(back());
   $("#title").textContent="Загрузки · "+current.version;

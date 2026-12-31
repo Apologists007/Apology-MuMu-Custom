@@ -14,6 +14,7 @@ namespace setup {
 void offline_tests(const fs::path&, const fs::path&, const fs::path&, const fs::path&);
 void audit_zip(const fs::path&, const fs::path&, const fs::path&);
 void offline_update(const fs::path&, const fs::path&, const std::string&, const fs::path&, const fs::path&);
+void offline_components(const fs::path&, const fs::path&, const fs::path&, const fs::path&, const fs::path&, const fs::path&);
 void offline_transfer(HANDLE, Count, const std::string&, const std::wstring&);
 #endif
 namespace {
@@ -84,8 +85,9 @@ struct Window {
     fs::path target;
     std::wstring error;
     std::string current_version, available_version;
-    bool ota = false, no_update = false;
-    bool busy = false, checking = false, forced_remove = false;
+    bool ota = false, no_update = false, repairing = false;
+    bool busy = false, checking = false, forced_remove = false, lock_folder = false;
+    std::optional<LocalPackage> local;
     double progress = 0;
     int pulse = 0;
 
@@ -194,9 +196,9 @@ struct Window {
         ShowWindow(key, page == Page::license && action != Mode::remove ? SW_SHOW : SW_HIDE);
         ShowWindow(mode, maintenance ? SW_SHOW : SW_HIDE);
         ShowWindow(folder, choosing ? SW_SHOW : SW_HIDE);
-        ShowWindow(browse, choosing && !forced_remove ? SW_SHOW : SW_HIDE);
+        ShowWindow(browse, choosing && !lock_folder ? SW_SHOW : SW_HIDE);
         ShowWindow(keep, choosing && action == Mode::remove ? SW_SHOW : SW_HIDE);
-        EnableWindow(folder, !forced_remove);
+        EnableWindow(folder, !lock_folder);
         EnableWindow(mode, !busy);
         EnableWindow(key, !busy);
         ShowWindow(primary, !busy || status.can_pause ? SW_SHOW : SW_HIDE);
@@ -208,7 +210,7 @@ struct Window {
         SetWindowTextW(second, page == Page::folder && !forced_remove ? L"Назад" : page == Page::done ? L"Закрыть" : L"Отмена");
         ShowWindow(second, page == Page::done && (action == Mode::remove || delivery_test) ? SW_HIDE : SW_SHOW);
         if (page == Page::updates) {
-            SetWindowTextW(primary, session ? L"Установить" : L"Проверить");
+            SetWindowTextW(primary, session ? (repairing ? L"Восстановить" : L"Установить") : L"Проверить");
             SetWindowTextW(second, L"Закрыть");
         }
         InvalidateRect(window, nullptr, FALSE);
@@ -259,10 +261,11 @@ struct Window {
         }
         fill(dc, rectangle(327, 0, 1, height), line);
         text(dc, L"APOLOGY", 24, 224, 280, 50, brand, ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        text(dc, ota ? L"Обновления для Windows" : L"Установка Apology для Windows", 20, 279, 288, 24, label_font, muted, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        text(dc, ota ? L"Обновления для Windows" : action == Mode::remove ? L"Удаление Apology для Windows" :
+            L"Установка Apology для Windows", 20, 279, 288, 24, label_font, muted, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         const auto stage = page == Page::license ? 0 : page == Page::folder ? 1 : 2;
         const wchar_t* labels[] = {L"Лицензия", L"Размещение", L"Установка"};
-        for (int i = 0; !ota && i < 3; ++i) {
+        for (int i = 0; !ota && action != Mode::remove && i < 3; ++i) {
             const int y = 360 + i * 37;
             rounded(dc, rectangle(48, y + 7, 10, 10), i <= stage ? light_accent : line,
                 i <= stage ? light_accent : line, 5);
@@ -287,7 +290,7 @@ struct Window {
             text(dc, L"Текущая версия    " + current, 376, 214, 430, 27, normal, ink);
             text(dc, L"Доступная версия    " + available, 376, 250, 430, 27, normal, ink);
             detail = session ? L"Закройте эмулятор перед установкой обновления." :
-                no_update ? L"Для этой версии обновлений нет." : L"Проверьте доступность обновлений.";
+                no_update ? L"Целостность подтверждена. Обновлений нет." : L"Проверьте целостность и наличие обновлений.";
         } else if (page == Page::progress) {
             heading = status.title.empty() ? L"Подготовка" : status.title;
             detail = status.detail;
@@ -402,22 +405,29 @@ struct Window {
                         no_update = false;
                         session.reset();
                         available_version.clear();
-                        current_version = recover_update(target);
+                        current_version = recover_update(target, true);
+                        repairing = !check_components(target, current_version, control);
                         auto client = license_client();
                         try {
-                            session = authorize(client, std::nullopt, control, current_version + "-ota");
-                            available_version = update_version(session->release, current_version);
+                            session = authorize(client, std::nullopt, control, current_version + (repairing ? "-repair" : "-ota"));
+                            available_version = repairing ? current_version : update_version(session->release, current_version);
                         } catch (const NoUpdate&) { no_update = true; }
                         catch (...) { session.reset(); throw; }
                     } else {
-                        apply_update(target, *session, current_version, control);
+                        if (repairing) apply_repair(target, *session, current_version, control);
+                        else apply_update(target, *session, current_version, control);
                         current_version = available_version;
                         session.reset();
                     }
                 } else if (activation) {
                     auto client = license_client();
-                    session = authorize(client, std::move(supplied), control);
-                } else work(target, action, std::exchange(session, std::nullopt), retain, control, window);
+                    if (local) activate_local_package(client, std::move(supplied), control);
+                    else {
+                        const auto existing = installed_version(target);
+                        session = authorize(client, std::move(supplied), control,
+                            action == Mode::repair && !existing.empty() ? existing : "0.0.0-full2");
+                    }
+                } else work(target, action, std::exchange(session, std::nullopt), retain, control, window, local);
             } catch (const Cancelled&) { message = L"Операция отменена."; }
             catch (const Error& problem) { message = problem.text; }
             catch (const std::exception&) { message = L"Не удалось завершить операцию. Проверьте доступ к папке и свободное место."; }
@@ -559,12 +569,24 @@ int run_setup(HINSTANCE instance, int show)
 {
     using namespace setup;
     int result = 1;
+#if !defined(APOLOGY_UNINSTALLER) || defined(APOLOGY_SETUP_TESTS)
     int count = 0;
     const std::unique_ptr<wchar_t*, decltype(&LocalFree)> arguments(
         CommandLineToArgvW(GetCommandLineW(), &count), LocalFree);
     const auto args = arguments.get();
+#endif
+#ifndef APOLOGY_UNINSTALLER
+    if (args && count == 2 && std::wstring_view(args[1]) == L"--diagnostics" &&
+        _wcsicmp(self().filename().c_str(), L"ApologyUpdater.exe") == 0)
+        return diagnostics(self().parent_path());
     if (args && count == 3 && std::wstring_view(args[1]) == L"--install-factory-engine") {
         try { result = install_factory_engine(args[2]); }
+        catch (const std::exception&) { result = 1; }
+        catch (const Error&) { result = 1; }
+        return result;
+    }
+    if (args && count == 3 && std::wstring_view(args[1]) == L"--install-pawnio") {
+        try { result = install_pawnio(args[2]); }
         catch (const std::exception&) { result = 1; }
         catch (const Error&) { result = 1; }
         return result;
@@ -574,7 +596,12 @@ int run_setup(HINSTANCE instance, int show)
         catch (const Error&) { result = 1; }
         return result;
     }
+#endif
 #ifdef APOLOGY_SETUP_TESTS
+    const auto test_error = [](const std::string& message) {
+        DWORD written = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), message.data(), static_cast<DWORD>(message.size()), &written, nullptr);
+    };
     if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-transfer") {
         try {
             Handle part(CreateFileW(args[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
@@ -586,14 +613,20 @@ int run_setup(HINSTANCE instance, int show)
     }
     if (args && count == 7 && std::wstring_view(args[1]) == L"--offline-ota") {
         try { offline_update(args[2], args[3], utf8(args[4]), args[5], args[6]); result = 0; }
-        catch (const Error& e) { OutputDebugStringW(e.text.c_str()); }
-        catch (const std::exception&) {}
+        catch (const Error& e) { test_error(utf8(e.text)); }
+        catch (const std::exception& e) { test_error(e.what()); }
+        return result;
+    }
+    if (args && count == 8 && std::wstring_view(args[1]) == L"--offline-components") {
+        try { offline_components(args[2], args[3], args[4], args[5], args[6], args[7]); result = 0; }
+        catch (const Error& e) { test_error(utf8(e.text)); }
+        catch (const std::exception& e) { test_error(e.what()); }
         return result;
     }
     if (args && count == 5 && std::wstring_view(args[1]) == L"--audit-zip") {
         try { audit_zip(args[2], args[3], args[4]); result = 0; }
-        catch (const Error& e) { OutputDebugStringW(e.text.c_str()); result = 1; }
-        catch (const std::exception&) { result = 1; }
+        catch (const Error& e) { test_error(utf8(e.text)); }
+        catch (const std::exception& e) { test_error(e.what()); }
         return result;
     }
     if (args && count == 6 && std::wstring_view(args[1]) == L"--offline-test") {
@@ -604,19 +637,35 @@ int run_setup(HINSTANCE instance, int show)
     if (args && count == 4 && std::wstring_view(args[1]) == L"--render") {
         const Graphics graphics;
         Window view;
+    if (args && count == 4 && std::wstring_view(args[1]) == L"--local-package")
+        view.local = LocalPackage{fs::absolute(args[2]), fs::absolute(args[3])};
         view.render(args[2], std::wstring_view(args[3]) == L"progress");
         return 0;
     }
 #endif
+#ifdef APOLOGY_UNINSTALLER
     const Graphics graphics;
     Window view;
-    if (args && count == 2 && std::wstring_view(args[1]) == L"--ota") {
+    view.action = Mode::remove;
+    view.page = Page::folder;
+    view.forced_remove = true;
+    view.target = registered_client();
+    if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
+#else
+    const auto bootstrap = _wcsicmp(self().filename().c_str(), L"ApologyBootstrap.exe") == 0;
+    const bool boot_updates = bootstrap && count == 2 && std::wstring_view(args[1]) == L"--boot-ota";
+    if (bootstrap && (count == 1 || boot_updates) && boot_client(boot_updates)) return 0;
+    const Graphics graphics;
+    Window view;
+    if ((bootstrap && (count == 1 || boot_updates)) ||
+        (args && (count == 2 || count == 3) && std::wstring_view(args[1]) == L"--ota")) {
         view.ota = true;
         view.page = Page::updates;
         view.action = Mode::update;
-        view.target = self().parent_path();
+        view.target = count == 3 ? fs::absolute(args[2]) : self().parent_path();
     } else if (args && count == 3 && std::wstring_view(args[1]) == L"--remove") {
-        view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true; view.target = args[2];
+        view.action = Mode::remove; view.page = Page::folder; view.forced_remove = true;
+        view.lock_folder = true; view.target = args[2];
     } else {
         view.target = registered_client();
         if (view.target.empty()) view.target = known(FOLDERID_LocalAppData) / L"Apology" / L"Client";
@@ -628,6 +677,9 @@ int run_setup(HINSTANCE instance, int show)
             }
         }
     }
+    if (args && count == 4 && std::wstring_view(args[1]) == L"--local-package")
+        view.local = LocalPackage{fs::absolute(args[2]), fs::absolute(args[3])};
+#endif
     const auto style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     const auto icon = LoadIconW(instance, MAKEINTRESOURCEW(100));
     const WNDCLASSW type{CS_HREDRAW | CS_VREDRAW, procedure, 0, 0, instance, icon,
@@ -639,7 +691,8 @@ int run_setup(HINSTANCE instance, int show)
     RECT work_area{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work_area, 0);
     const int w = size.right - size.left, h = size.bottom - size.top;
-    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, view.ota ? L"Обновления Apology" : L"Установка Apology", style,
+    const auto window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, view.ota ? L"Обновления Apology" :
+        view.forced_remove ? L"Удаление Apology" : L"Установка Apology", style,
         (work_area.left + work_area.right - w) / 2, (work_area.top + work_area.bottom - h) / 2, w, h,
         nullptr, nullptr, instance, &view);
     require(window != nullptr, L"Windows не удалось открыть установщик.");
