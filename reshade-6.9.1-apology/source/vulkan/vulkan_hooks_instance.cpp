@@ -4,8 +4,10 @@
  */
 
 #include "vulkan_hooks.hpp"
+#include "apology_gpu_preference.hpp"
 #include "apology_rights.hpp"
 #include "dll_log.hpp"
+#include "ini_file.hpp"
 #ifdef RESHADE_TEST_APPLICATION
 #include "hook_manager.hpp"
 #endif
@@ -17,9 +19,92 @@
 #include <vector>
 #include <cstring> // std::strncmp, std::strncpy
 #include <algorithm> // std::find_if
+#include <new>
 
 lockfree_linear_map<VkSurfaceKHR, HWND, 16> g_vulkan_surfaces;
 lockfree_linear_map<void *, vulkan_instance, 16> g_vulkan_instances;
+
+extern std::filesystem::path g_target_executable_path;
+
+bool apology_force_nvidia()
+{
+#ifdef _WIN32
+	static const bool enabled = reshade::apology_rights::is_client_renderer(g_target_executable_path) &&
+		reshade::global_config().get(reshade::vulkan::gpu_preference_section, reshade::vulkan::force_nvidia_key);
+	return enabled;
+#else
+	return false;
+#endif
+}
+
+namespace
+{
+	bool is_discrete_nvidia(PFN_vkGetPhysicalDeviceProperties properties, VkPhysicalDevice device)
+	{
+		VkPhysicalDeviceProperties info{};
+		properties(device, &info);
+		return info.vendorID == 0x10de && info.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+	}
+
+	template <typename Entry, typename Enumerate, typename IsNvidia>
+	VkResult enumerate_nvidia(VkInstance instance, uint32_t *count, Entry *output, Enumerate enumerate, IsNvidia is_nvidia, Entry initial = {})
+	{
+		try
+		{
+			uint32_t available = 0;
+			const VkResult result = enumerate(instance, &available, nullptr);
+			if (result != VK_SUCCESS || available == 0)
+				return enumerate(instance, count, output);
+
+			std::vector<Entry> entries(available, initial);
+			if (enumerate(instance, &available, entries.data()) != VK_SUCCESS)
+				return enumerate(instance, count, output);
+			entries.resize(available);
+			const auto end = std::stable_partition(entries.begin(), entries.end(), is_nvidia);
+			// Keep the original list when the NVIDIA driver provides no suitable device.
+			const auto matching = static_cast<uint32_t>(end - entries.begin());
+			const auto selected = matching != 0 ? matching : available;
+			const auto written = output != nullptr ? (std::min)(*count, selected) : selected;
+			if (output != nullptr)
+				std::copy_n(entries.begin(), written, output);
+			*count = written;
+			return written == selected ? VK_SUCCESS : VK_INCOMPLETE;
+		}
+		catch (const std::bad_alloc &)
+		{
+			return VK_ERROR_OUT_OF_HOST_MEMORY;
+		}
+	}
+
+	VkResult enumerate_nvidia_groups(VkInstance instance, uint32_t *count, VkPhysicalDeviceGroupProperties *groups, const char *name)
+	{
+		const auto &dispatch = g_vulkan_instances.at(dispatch_key_from_handle(instance)).dispatch_table;
+		const auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDeviceGroups>(dispatch.GetInstanceProcAddr(instance, name));
+		return enumerate_nvidia(instance, count, groups, enumerate,
+			[properties = dispatch.GetPhysicalDeviceProperties](const VkPhysicalDeviceGroupProperties &group) {
+				return group.physicalDeviceCount != 0 && std::all_of(group.physicalDevices,
+					group.physicalDevices + group.physicalDeviceCount,
+					[properties](VkPhysicalDevice device) { return is_discrete_nvidia(properties, device); });
+			}, VkPhysicalDeviceGroupProperties { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES });
+	}
+}
+
+VkResult VKAPI_CALL vkEnumeratePhysicalDevices(VkInstance instance, uint32_t *count, VkPhysicalDevice *devices)
+{
+	const auto &dispatch = g_vulkan_instances.at(dispatch_key_from_handle(instance)).dispatch_table;
+	return enumerate_nvidia(instance, count, devices, dispatch.EnumeratePhysicalDevices,
+		[properties = dispatch.GetPhysicalDeviceProperties](VkPhysicalDevice device) { return is_discrete_nvidia(properties, device); });
+}
+
+VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroups(VkInstance instance, uint32_t *count, VkPhysicalDeviceGroupProperties *groups)
+{
+	return enumerate_nvidia_groups(instance, count, groups, "vkEnumeratePhysicalDeviceGroups");
+}
+
+VkResult VKAPI_CALL vkEnumeratePhysicalDeviceGroupsKHR(VkInstance instance, uint32_t *count, VkPhysicalDeviceGroupProperties *groups)
+{
+	return enumerate_nvidia_groups(instance, count, groups, "vkEnumeratePhysicalDeviceGroupsKHR");
+}
 
 struct VkLayerInstanceLink
 {

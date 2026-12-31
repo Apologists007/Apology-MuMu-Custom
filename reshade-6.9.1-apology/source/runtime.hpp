@@ -460,6 +460,7 @@ namespace reshade
 
 		void draw_gui_home();
 		void draw_gui_settings();
+		void draw_apology_gpu_settings();
 		void draw_gui_statistics();
 		void draw_gui_log();
 		void draw_gui_about();

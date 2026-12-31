@@ -1124,6 +1124,8 @@ void reshade::runtime::draw_apology_presets()
 
 void reshade::runtime::draw_apology_settings()
 {
+	draw_apology_gpu_settings();
+
 	ImGui::SeparatorText("Управление");
 	unsigned int overlay_key[4];
 	std::copy(std::begin(_overlay_key_data), std::end(_overlay_key_data), overlay_key);

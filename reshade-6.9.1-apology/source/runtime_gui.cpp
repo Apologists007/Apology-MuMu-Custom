@@ -12,6 +12,7 @@
 #include "dll_log.hpp"
 #include "dll_resources.hpp"
 #include "ini_file.hpp"
+#include "vulkan/apology_gpu_preference.hpp"
 #include "addon_manager.hpp"
 #include "imgui_widgets.hpp"
 #include "localization.hpp"
@@ -1839,12 +1840,36 @@ void reshade::runtime::draw_gui_home()
 		}
 	}
 }
+void reshade::runtime::draw_apology_gpu_settings()
+{
+#ifdef _WIN32
+	if (_device->get_api() != api::device_api::vulkan || !apology_rights::is_client_renderer(g_target_executable_path))
+		return;
+
+	ImGui::SeparatorText("Видеокарта Vulkan");
+	char device_name[256]{};
+	if (_device->get_property(api::device_properties::description, device_name))
+		ImGui::Text("Сейчас используется: %s", device_name);
+
+	auto &config = global_config();
+	bool force_nvidia = config.get(vulkan::gpu_preference_section, vulkan::force_nvidia_key);
+	if (ImGui::Checkbox("Использовать только дискретную NVIDIA", &force_nvidia))
+	{
+		config.set(vulkan::gpu_preference_section, vulkan::force_nvidia_key, force_nvidia);
+		if (!ini_file::flush_cache(config.path()))
+			_apology_status = "Не удалось сохранить выбор GPU в ReShade.ini.";
+	}
+	ImGui::TextWrapped("Выбор применяется после полного перезапуска Apology. Если Vulkan не видит NVIDIA, сохраняется автоматический выбор.");
+#endif
+}
+
 void reshade::runtime::draw_gui_settings()
 {
 	if (ImGui::Button(ICON_FK_FOLDER " " + _("Open base folder in explorer"), ImVec2(ImGui::GetContentRegionAvail().x, 0)))
 		utils::open_explorer(_config_path);
 
 	ImGui::Spacing();
+	draw_apology_gpu_settings();
 
 	bool modified = false;
 	bool modified_custom_style = false;
