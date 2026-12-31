@@ -364,6 +364,14 @@ PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const c
 
 	const auto trampoline = g_vulkan_instances.at(dispatch_key_from_handle(instance)).dispatch_table.GetInstanceProcAddr;
 #endif
+	if (instance != VK_NULL_HANDLE && apology_force_nvidia())
+	{
+		RESHADE_VULKAN_HOOK_PROC(EnumeratePhysicalDevices);
+		if (std::strcmp(name_without_prefix, "EnumeratePhysicalDeviceGroups") == 0 && trampoline(instance, pName) != nullptr)
+			return reinterpret_cast<PFN_vkVoidFunction>(vkEnumeratePhysicalDeviceGroups);
+		if (std::strcmp(name_without_prefix, "EnumeratePhysicalDeviceGroupsKHR") == 0 && trampoline(instance, pName) != nullptr)
+			return reinterpret_cast<PFN_vkVoidFunction>(vkEnumeratePhysicalDeviceGroupsKHR);
+	}
 	return trampoline(instance, pName);
 }
 
