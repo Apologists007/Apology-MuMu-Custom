@@ -9,6 +9,7 @@ const account = process.env.APOLOGY_CF_ACCOUNT;
 const bucket = process.env.APOLOGY_R2_BUCKET;
 const cfToken = process.env.CLOUDFLARE_API_TOKEN;
 const cap = 8_000_000_000;
+const diagnosticBucket = bucket === "apology-releases-prod" ? "apology-diagnostics-prod" : null;
 if (!/^[a-f0-9]{32}$/.test(account??"") || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(bucket??"") || !cfToken)
  throw Error("Set APOLOGY_CF_ACCOUNT, APOLOGY_R2_BUCKET and CLOUDFLARE_API_TOKEN");
 
@@ -31,13 +32,15 @@ async function s3(...args) {
 }
 
 async function inventory() {
- // The commercial account must contain only the dedicated bucket across its generally available jurisdictions.
+ let diagnosticBytes = 0;
  for (const jurisdiction of ["default","eu","us"]) {
-  const result=await cf("buckets?per_page=2",jurisdiction==="default"?{}:{"cf-r2-jurisdiction":jurisdiction});
+  const result=await cf("buckets?per_page=3",jurisdiction==="default"?{}:{"cf-r2-jurisdiction":jurisdiction});
   const list=result.result.buckets;
-  if (result.result_info?.cursor || list.length !== (jurisdiction==="default"?1:0)
-    || (jurisdiction==="default" && list[0].name!==bucket))
-   throw Error("Account must contain only the dedicated release bucket");
+  if (result.result_info?.cursor || (jurisdiction !== "default" ? list.length !== 0 :
+    !list.some(row=>row.name===bucket) || list.some(row=>row.name!==bucket && row.name!==diagnosticBucket)))
+   throw Error("Account contains an unexpected R2 bucket");
+  if (jurisdiction === "default" && diagnosticBucket && list.some(row=>row.name===diagnosticBucket))
+   diagnosticBytes = await diagnosticsInventory(diagnosticBucket);
  }
  const [details,managed,custom,listing,multipart] = await Promise.all([
   cf(`buckets/${bucket}`),cf(`buckets/${bucket}/domains/managed`),cf(`buckets/${bucket}/domains/custom`),
@@ -49,12 +52,36 @@ async function inventory() {
  const objects=listing.Contents??[];
  if (listing.IsTruncated || objects.some(o=>o.StorageClass!=="STANDARD" || !Number.isSafeInteger(o.Size) || o.Size<0))
   throw Error("Unexpected R2 inventory");
- return {objects,bytes:objects.reduce((sum,o)=>sum+o.Size,0)};
+ return {objects,diagnosticBytes,bytes:objects.reduce((sum,o)=>sum+o.Size,diagnosticBytes)};
+}
+
+async function diagnosticsInventory(name) {
+ const [details,managed,custom] = await Promise.all([
+  cf(`buckets/${name}`),cf(`buckets/${name}/domains/managed`),cf(`buckets/${name}/domains/custom`)
+ ]);
+ if (details.result.storage_class!=="Standard" || managed.result.enabled!==false || custom.result.domains?.length!==0)
+  throw Error("Diagnostics storage must be private and use Standard storage");
+ let bytes=0,cursor;
+ const seen=new Set();
+ do {
+  const page=await cf(`buckets/${name}/objects?per_page=1000${cursor?"&cursor="+encodeURIComponent(cursor):""}`);
+  for(const object of page.result){
+   if(!/^reports\/[0-9a-f-]{36}\.json$/.test(object.key) || !Number.isSafeInteger(object.size) || object.size<0 ||
+      object.size>65536 || (object.storage_class && object.storage_class!=="Standard"))
+    throw Error("Unexpected object in diagnostics storage");
+   bytes+=object.size;
+  }
+  cursor=page.result_info?.cursor;
+  if(page.result_info?.is_truncated && !cursor || cursor && seen.has(cursor))
+   throw Error("Diagnostics inventory pagination failed");
+  if(cursor) seen.add(cursor);
+ }while(cursor);
+ return bytes;
 }
 
 const command=process.argv[2];
 if (command==="monitor") {
- const [{bytes,objects},metrics] = await Promise.all([inventory(),cf("metrics")]);
+ const [{bytes,objects,diagnosticBytes},metrics] = await Promise.all([inventory(),cf("metrics")]);
  const start=new Date();
  start.setUTCDate(1);
  start.setUTCHours(0,0,0,0);
@@ -71,7 +98,7 @@ if (command==="monitor") {
   body:JSON.stringify({query,variables:{account,start:start.toISOString(),until:until.toISOString()}})});
  const analytics=await r.json(),accountData=analytics.data?.viewer?.accounts?.[0];
  if (!r.ok || analytics.errors?.length || !accountData) throw Error("R2 operation analytics unavailable");
- console.log(JSON.stringify({bytes,object_count:objects.length,storage_cap:cap,account_metrics:metrics.result,
+ console.log(JSON.stringify({bytes,diagnostic_bytes:diagnosticBytes,object_count:objects.length,storage_cap:cap,account_metrics:metrics.result,
   utc_month_start:start.toISOString(),operations:accountData.r2OperationsAdaptiveGroups},null,2));
  if(bytes>=cap) process.exitCode=2;
 } else if (command==="publish") {
