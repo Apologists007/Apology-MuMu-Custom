@@ -1,10 +1,12 @@
 "use strict";
 const $=s=>document.querySelector(s), content=$("#content"), modal=$("#modal"), fields=$("#fields"), notice=$("#notice");
 let tab="customers", current=null, generation=0;
+const customerFilters={q:"",match:"contains"};
+const licenseFilters={q:"",match:"contains",sort:"newest"};
 const features={"apology.windows":["win.capture","win.core","win.frame_generation","win.performance","win.reshade_extras","win.sounds","win.training_desktop"],"apology.training.android":["training.arena"]};
 const names={"apology.windows":"Windows","apology.training.android":"Android Training","win.core":"Основные функции","win.capture":"Запись","win.frame_generation":"Генерация кадров","win.performance":"Производительность","win.reshade_extras":"ReShade","win.sounds":"Звуки","win.training_desktop":"Windows Training","training.arena":"Тренировки"};
 const statuses={active:"Активна",revoked:"Отозвана",disabled:"Заблокирована",expired:"Истекла",retired:"Сброшена"};
-const errors={DEVICE_LIMIT:"Все места заняты",CONFLICT:"Данные изменились или операция конфликтует",ADMIN_FORBIDDEN:"Недостаточно прав",ADMIN_UNAUTHENTICATED:"Требуется вход",INVALID_REQUEST:"Проверьте введённые данные",SERVICE_UNAVAILABLE:"Сервис временно недоступен",RATE_LIMITED:"Слишком много запросов"};
+const errors={DEVICE_LIMIT:"Все места заняты",CONFLICT:"Данные изменились или операция конфликтует",ADMIN_FORBIDDEN:"Недостаточно прав",ADMIN_UNAUTHENTICATED:"Требуется вход",INVALID_REQUEST:"Проверьте введённые данные",SERVICE_UNAVAILABLE:"Сервис временно недоступен",RATE_LIMITED:"Слишком много запросов",LICENSE_KEY_UNAVAILABLE:"Ключ был выдан до включения хранения. Можно перевыпустить его."};
 function el(tag,cls,text){let a=document.createElement(tag);if(cls)a.className=cls;if(text!=null)a.textContent=String(text);return a}
 function btn(text,fn,cls){let b=el("button",cls,text);b.type="button";b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){show(e.message,false)}finally{b.disabled=false}};return b}
 function show(text,ok=true,key=null){notice.hidden=false;notice.className=ok?"ok":"";notice.replaceChildren(el("div",null,text));if(key){let k=el("pre",null,key);notice.append(k,btn("Скопировать ключ",async()=>{await navigator.clipboard.writeText(key)}));}notice.append(btn("Закрыть",()=>{notice.hidden=true;notice.replaceChildren()}))}
@@ -137,11 +139,90 @@ async function diagnosticDevice(context,g){
  },g);
 }
 async function appendPages(parent,path,render,guard){let cursor=null;const more=btn("Показать ещё",load);async function load(){let url=path+(cursor?(path.includes("?")?"&":"?")+"cursor="+encodeURIComponent(cursor):"");let res=await api(url);if(guard!==generation)return;more.remove();for(let x of res.items)parent.append(render(x));cursor=res.next_cursor;if(cursor)parent.append(more);else if(!parent.children.length)parent.append(el("div","empty","Нет записей"))}await load()}
-function back(){return btn("← Назад",()=>{current=null;refresh()},"back")}
+function filterField(label,control){
+ const field=el("label","filter-field");
+ field.append(el("span",null,label),control);
+ return field;
+}
+function filterSelect(options,value){
+ const select=el("select");
+ for(const [key,label] of options){
+  const option=el("option",null,label);option.value=key;select.append(option);
+ }
+ select.value=value;
+ return select;
+}
+async function browsableList(resource,state,render,customerId){
+ const form=el("form","toolbar filter-toolbar"),list=el("div","list");
+ const search=el("input");search.type="search";search.maxLength=254;search.autocomplete="off";
+ search.value=state.q;
+ search.placeholder=resource==="licenses"?"Покупатель, ID лицензии или активации":"Псевдоним или ID покупателя";
+ const match=filterSelect([["contains","По части"],["exact","Точное совпадение"]],state.match);
+ const submit=el("button",null,"Найти");submit.type="submit";
+ form.append(filterField("Поиск",search),filterField("Совпадение",match));
+ const sort=state.sort?filterSelect([
+  ["newest","Сначала новые"],["oldest","Сначала старые"],["customer","По покупателю"]
+ ],state.sort):null;
+ if(sort)form.append(filterField("Сортировка",sort));
+ const clear=btn("Сбросить",()=>{search.value="";return apply()});
+ form.append(submit,clear);
+ content.append(form,list);
+ function apply(){
+  state.q=search.value.trim();state.match=match.value;
+  if(sort)state.sort=sort.value;
+  list.replaceChildren();clear.hidden=!state.q;
+  const params=new URLSearchParams();
+  if(customerId)params.set("customer_id",customerId);
+  if(state.q){params.set("q",state.q);params.set("match",state.match)}
+  if(state.sort)params.set("sort",state.sort);
+  const guard=++generation;
+  return appendPages(list,"/"+resource+(params.size?"?"+params:""),render,guard).catch(error=>{
+   if(guard===generation)show(error.message,false);
+  });
+ }
+ form.onsubmit=event=>{event.preventDefault();void apply()};
+ match.onchange=apply;
+ if(sort)sort.onchange=apply;
+ await apply();
+}
+function licenseKeyPanel(license){
+ const section=panel("Лицензионный ключ");
+ const controls=el("div","key-controls");
+ if(license.key_available){
+  const secret=el("div","key-controls");
+  const reveal=btn("Показать ключ",async()=>{
+   const guard=generation;
+   const {license_key:key}=await api("/licenses/"+license.id+"/reveal-key","POST",{});
+   if(guard!==generation)return;
+   const hide=btn("Скрыть",()=>{secret.replaceChildren();reveal.hidden=false;reveal.focus()});
+   reveal.hidden=true;
+   secret.replaceChildren(el("code",null,key),
+    btn("Скопировать",async()=>{await navigator.clipboard.writeText(key);show("Ключ скопирован.")}),hide);
+   hide.focus();
+  });
+  controls.append(reveal,secret);
+ }else{
+  section.append(el("p",null,"Ключ выдан до включения хранения. После перевыпуска здесь появится новый ключ."));
+ }
+ controls.append(btn("Перевыпустить ключ",()=>rotate(license),"danger"));
+ section.append(controls);
+ return section;
+}
+function back(){return btn("← Назад",()=>{current=current?.parent??null;return refresh()},"back")}
 async function refresh(){let g=++generation;content.replaceChildren();$("#connection").textContent="Подключено";$("#create").hidden=true;$("#sub").textContent="";$("#title").textContent=({customers:"Покупатели",licenses:"Лицензии",policies:"Версии клиента",releases:"Релизы",audit:"Журнал операций"})[tab];
  try{
- if(current?.type==="customer"){let c=await api("/customers/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent=c.reference;let p=panel("Покупатель");p.append(el("p",null,(c.email||"Email не указан")+" · "+statuses[c.state]),btn("Изменить",()=>editCustomer(c)),btn("Выдать лицензию",()=>issue(c),"primary"));content.append(p);let list=el("div","list");content.append(list);await appendPages(list,"/licenses?customer_id="+c.id,licenseRow,g);return}
- if(current?.type==="license"){let l=await api("/licenses/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent="Лицензия";$("#sub").textContent=l.id;for(let product of Object.keys(features))content.append(productPanel(l,product));let p=panel("Продажный код");p.append(el("p",null,"Перевыпуск заменяет код. Доступом к каждому продукту можно управлять выше."),btn("Перевыпустить ключ",()=>rotate(l),"danger"));content.append(p);let devices=panel("Устройства");content.append(devices);let list=el("div","list");devices.append(list);await appendPages(list,"/licenses/"+l.id+"/activations",a=>row(names[a.product]+" · "+a.provider,statuses[a.state]+" · "+a.device_thumbprint.slice(0,16)+"… · "+date(a.last_exchange_at),deviceActions(a)),g);return}
+ if(current?.type==="customer"){let c=await api("/customers/"+current.id);if(g!==generation)return;content.append(back());$("#title").textContent=c.reference;let p=panel("Покупатель");p.append(el("p",null,(c.email||"Email не указан")+" · "+statuses[c.state]),btn("Изменить",()=>editCustomer(c)),btn("Выдать лицензию",()=>issue(c),"primary"));content.append(p);await browsableList("licenses",current.filters,licenseRow,c.id);return}
+ if(current?.type==="license"){
+  const l=await api("/licenses/"+current.id);if(g!==generation)return;
+  content.append(back());$("#title").textContent="Лицензия · "+l.customer_reference;
+  $("#sub").textContent=l.id+" · выдана "+date(l.created_at);
+  if(l.key_available!==null)content.append(licenseKeyPanel(l));
+  for(const product of Object.keys(features))content.append(productPanel(l,product));
+  const devices=panel("Устройства"),list=el("div","list");devices.append(list);content.append(devices);
+  await appendPages(list,"/licenses/"+l.id+"/activations",a=>row(names[a.product]+" · "+a.provider,
+   [statuses[a.state],date(a.last_exchange_at),a.id,a.device_thumbprint.slice(0,16)+"…"].join(" · "),deviceActions(a)),g);
+  return;
+ }
  if(current?.type==="diagnostics"){await diagnosticDevice(current,g);return}
  if(current?.type==="downloads"){
   content.append(back());
@@ -156,14 +237,22 @@ async function refresh(){let g=++generation;content.replaceChildren();$("#connec
   return;
  }
  if(tab==="releases"){await showReleases(g);return}
- if(tab==="customers"){let c=$("#create");c.hidden=false;c.textContent="Добавить покупателя";c.onclick=createCustomer;let toolbar=el("div","toolbar"),search=el("input");search.placeholder="Точный номер заказа / псевдоним";toolbar.append(search,btn("Найти",()=>{++generation;list.replaceChildren();return appendPages(list,"/customers"+(search.value?"?reference="+encodeURIComponent(search.value):""),customerRow,generation)}));content.append(toolbar);let list=el("div","list");content.append(list);await appendPages(list,"/customers",customerRow,g)}
- else if(tab==="licenses"){let list=el("div","list");content.append(list);await appendPages(list,"/licenses",licenseRow,g)}
+ if(tab==="customers"){
+  const create=$("#create");create.hidden=false;create.textContent="Добавить покупателя";create.onclick=createCustomer;
+  await browsableList("customers",customerFilters,customerRow);
+ }
+ else if(tab==="licenses")await browsableList("licenses",licenseFilters,licenseRow);
  else if(tab==="policies"){let res=await api("/policies");if(g!==generation)return;for(let p of res.items)content.append(row(names[p.product],"Минимальная сборка: "+p.min_build,btn("Изменить",()=>confirmEdit("Минимальная версия",()=>{let inp=field("Номер сборки","number",p.min_build,{required:true,min:1,max:2147483647}),r=reason();return ()=>({min_build:Number(inp.value),expected_revision:p.revision,reason:r.value})},(data,k)=>{if(!confirm("Изменить минимальную версию?"))throw Error("Отменено");return api("/policies/"+p.product,"PATCH",data,k)}))))}
  else{let list=el("div","list");content.append(list);await appendPages(list,"/audit",a=>row(a.action+" · "+date(a.at),(a.reason==="No reason provided."?"Причина не указана":a.reason)+" · "+a.scope_id+" · "+a.actor),g)}
  }catch(e){if(g===generation){$("#connection").textContent="Проверьте доступ";show(e.message,false)}}
 }
-function customerRow(c){return row(c.reference,statuses[c.state]+" · "+(c.email||"Без email"),btn("Открыть",()=>{current={type:"customer",id:c.id};return refresh()}))}
-function licenseRow(l){return row(l.id,l.grants.map(g=>names[g.product]+": "+statuses[g.effective_state]).join(" · "),btn("Открыть",()=>{current={type:"license",id:l.id};return refresh()}))}
+function customerRow(c){return row(c.reference,statuses[c.state]+" · "+(c.email||"Без email"),btn("Открыть",()=>{current={type:"customer",id:c.id,filters:{q:"",match:"contains",sort:"newest"}};return refresh()}))}
+function licenseRow(l){
+ const details=[l.id,date(l.created_at),...l.grants.map(g=>names[g.product]+": "+statuses[g.effective_state])];
+ return row(l.customer_reference,details.join(" · "),btn("Открыть",()=>{
+  current={type:"license",id:l.id,parent:current};return refresh();
+ }));
+}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("selected",x===b));tab=b.dataset.tab;current=null;refresh()});
 refresh();
 

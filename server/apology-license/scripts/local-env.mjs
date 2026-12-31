@@ -9,7 +9,7 @@ export async function local({publicPort=8787,adminPort=8788,persist=false,public
  // Each listener has a separate Miniflare worker, with D1 on shared storage in one process.
  const mf=new Miniflare(convertV4MiniflareOptions({host:"127.0.0.1",port:publicPort,d1Persist:persist? "./.local/d1":false,workers:[
  {name:"public",...common,...support,scriptPath:"dist/public.js",bindings:{...pb,...supportVars},ratelimits:{IP_LIMIT:{namespace_id:"1001",simple:{limit:publicLimits,period:60}},DEVICE_LIMIT:{namespace_id:"1002",simple:{limit:deviceLimits,period:60}},KEY_LIMIT:{namespace_id:"1003",simple:{limit:6,period:60}}}},
- {name:"admin",...common,...support,scriptPath:"dist/admin-local.js",bindings:{AUD:pb.AUD,PEPPER:pb.PEPPER,PEPPER_ID:pb.PEPPER_ID,...releaseTrust,...supportVars,ADMIN_ORIGIN:"http://127.0.0.1:"+adminPort}},
+ {name:"admin",...common,...support,scriptPath:"dist/admin-local.js",bindings:{AUD:pb.AUD,PEPPER:pb.PEPPER,PEPPER_ID:pb.PEPPER_ID,LICENSE_KEY_ARCHIVE_SECRET:b64(sha("apology-local-test-key-archive")),...releaseTrust,...supportVars,ADMIN_ORIGIN:"http://127.0.0.1:"+adminPort}},
  {name:"download",modules:true,compatibilityDate:"2025-11-13",scriptPath:"dist/download.js",
   bindings:{DOWNLOAD_ENABLED:"1"},serviceBindings:{AUTHORITY:{name:"public",entrypoint:"DownloadAuthority"}},
   r2Buckets:{RELEASES:"apology-test-releases"},ratelimits:{DOWNLOAD_LIMIT:{namespace_id:"1010",simple:{limit:downloadLimits,period:60}}}}
@@ -32,6 +32,10 @@ export async function local({publicPort=8787,adminPort=8788,persist=false,public
  if (!(await database.prepare("PRAGMA table_info(download_events)").all()).results.some(column => column.name === "ip_key")) {
   const statements=readFileSync("migrations/0006_download_ip_quota.sql","utf8").trim().split(/\r?\n/);
   await database.batch(statements.map(s=>database.prepare(s)));
+ }
+ if (!(await database.prepare("SELECT name FROM sqlite_master WHERE name='license_key_archive'").first())) {
+  const statements=readFileSync("migrations/0007_license_key_archive.sql","utf8").trim().split(/\r?\n/);
+  await database.batch(statements.map(sql=>database.prepare(sql)));
  }
  await database.batch([database.prepare("INSERT INTO signing_policy VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,kid=excluded.kid,keyset_hash=excluded.keyset_hash").bind(tc.ks.payload.generation,pb.LEASE_KID,b64(sha(pb.KEYSET)))]);
  return {mf,database,tc,download:await mf.getWorker("download"),bucket:await mf.getR2Bucket("RELEASES","download"),admin:await mf.getWorker("admin"),public:await mf.getWorker("public"),publicOrigin:"http://127.0.0.1:"+publicPort,adminOrigin:"http://127.0.0.1:"+adminPort}

@@ -1,7 +1,7 @@
 export const PRODUCTS = ["apology.windows","apology.training.android"] as const;
 export type Product = typeof PRODUCTS[number];
 export const FEATURES: Record<Product,string[]> = {"apology.windows":["win.capture","win.core","win.frame_generation","win.performance","win.reshade_extras","win.sounds","win.training_desktop"],"apology.training.android":["training.arena"]};
-export type Env = {DIAGNOSTICS_ENABLED?:string; DIAGNOSTIC_REPORTS?:R2Bucket; RELEASE_PUBLIC?:string; RELEASE_KID?:string; RELEASE_AUD?:string; RELEASE_TEST_ONLY?:string; DB:D1Database; AUD:string; ROOT_KID:string; ROOT_PUBLIC:string; KEYSET:string; LEASE_KID:string; LEASE_PRIVATE:string; PEPPER_ID:string; PEPPER:string; OLD_PEPPERS?:string; IP_LIMIT:RateLimit; DEVICE_LIMIT:RateLimit; KEY_LIMIT:RateLimit; ADMIN_ORIGIN:string; ACCESS_ISSUER:string; ACCESS_AUD:string; ADMIN_ROLES:string};
+export type Env = {LICENSE_KEY_ARCHIVE_SECRET?:string; DIAGNOSTICS_ENABLED?:string; DIAGNOSTIC_REPORTS?:R2Bucket; RELEASE_PUBLIC?:string; RELEASE_KID?:string; RELEASE_AUD?:string; RELEASE_TEST_ONLY?:string; DB:D1Database; AUD:string; ROOT_KID:string; ROOT_PUBLIC:string; KEYSET:string; LEASE_KID:string; LEASE_PRIVATE:string; PEPPER_ID:string; PEPPER:string; OLD_PEPPERS?:string; IP_LIMIT:RateLimit; DEVICE_LIMIT:RateLimit; KEY_LIMIT:RateLimit; ADMIN_ORIGIN:string; ACCESS_ISSUER:string; ACCESS_AUD:string; ADMIN_ROLES:string};
 export type RateLimit={limit(x:{key:string}):Promise<{success:boolean}>};
 export type Obj=Record<string,unknown>;
 export class ApiError extends Error {constructor(public code:string,public status:number,message:string,public extra:Obj={},public headers:Record<string,string>={}){super(message)}}

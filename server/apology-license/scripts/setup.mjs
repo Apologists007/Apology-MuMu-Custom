@@ -39,7 +39,7 @@ let common={compatibility_date:"2025-11-13",workers_dev:true,preview_urls:false,
 let RL=(name,namespace_id,limit)=>({name,namespace_id:String(namespace_id),simple:{limit,period:60}}),offset=stage==="prod"?4100:4200;
 let publicConfig={...common,name,main:"../../dist/public.js",vars:{AUD:aud,ROOT_KID:rootKid,ROOT_PUBLIC:rawEd(root.publicKey),LEASE_KID:leaseKid,KEYSET:ks.token,PEPPER_ID:pepperId},ratelimits:[RL("IP_LIMIT",offset+1,30),RL("DEVICE_LIMIT",offset+2,10),RL("KEY_LIMIT",offset+3,6)],triggers:{crons:["*/5 * * * *"]}};
 let adminConfig={...common,name:adm,main:"../../dist/admin.js",vars:{AUD:aud,PEPPER_ID:pepperId,ADMIN_ORIGIN:"https://"+adm+"."+sub+".workers.dev",ACCESS_ISSUER:issuer==="pending"?"":issuer,ACCESS_AUD:accessAud==="pending"?"":accessAud,ADMIN_ROLES:"{}"}};
-put("public.json",publicConfig);put("admin.json",adminConfig);put("public-secrets.json",{LEASE_PRIVATE:pkcs8(lease.privateKey),PEPPER:pepper});put("admin-secrets.json",{PEPPER:pepper});
+put("public.json",publicConfig);put("admin.json",adminConfig);put("public-secrets.json",{LEASE_PRIVATE:pkcs8(lease.privateKey),PEPPER:pepper});put("admin-secrets.json",{PEPPER:pepper,LICENSE_KEY_ARCHIVE_SECRET:b64(randomBytes(32))});
 put("OFFLINE-ROOT-PRIVATE.pem",root.privateKey.export({format:"pem",type:"pkcs8"}));
 put("pin-keyset.sql","INSERT INTO signing_policy VALUES(1,"+ks.payload.generation+",'"+leaseKid+"','"+b64(sha(ks.token))+"') ON CONFLICT(id) DO UPDATE SET generation=excluded.generation,kid=excluded.kid,keyset_hash=excluded.keyset_hash;\n");
 put("client-public.json",{aud,license_origin:"https://"+name+"."+sub+".workers.dev",root_kid:rootKid,root_public_key:rawEd(root.publicKey),keyset:ks.token});
