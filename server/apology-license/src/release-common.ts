@@ -7,7 +7,7 @@ export const chunkCap = 32 * 1024 * 1024;
 export const sessionDaily = 1000;
 export const readDaily = 2000;
 export const readWindowSeconds = 300;
-export const readWindowBytes = 1_500_000_000;
+export const readWindowBytes = 2_000_000_000;
 export const readWindowRequests = 60;
 export const releaseVersion = (value: unknown) => str(value, /^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}(?:-[a-z0-9][a-z0-9.-]{0,31})?$/);
 export const objectKey = (version: string, sha256: string) => `releases/${version}/${sha256}.zip`;

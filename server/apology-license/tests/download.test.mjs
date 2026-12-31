@@ -36,10 +36,11 @@ test("private R2 delivery through named Service Binding", async t => {
  const open = (challenge,device,version=null) => request(download,"http://localhost/v1/download-sessions","POST",{
   challenge_id:challenge,version,proof:proof(device,["APOLOGY-DOWNLOAD-SESSION-V1",tc.bindings.AUD,challenge,version??"-"])
  });
- const get = (sid,device,range,nonce=randomUUID(),timestamp=now()) => {
+ const get = (sid,device,range,nonce=randomUUID(),timestamp=now(),ip,maxWait="300") => {
   const signature=proof(device,["APOLOGY-DOWNLOAD-GET-V1",tc.bindings.AUD,sid,nonce,timestamp,range??"-"]);
   return request(download,"http://localhost/v1/downloads/"+sid+"/archive","GET",undefined,
-   {"X-Apology-Request":nonce,"X-Apology-Time":String(timestamp),"X-Apology-Proof":signature,...(range?{Range:range}:{})});
+   {"X-Apology-Request":nonce,"X-Apology-Time":String(timestamp),"X-Apology-Proof":signature,
+    ...(range?{Range:range}:{}),...(ip?{"CF-Connecting-IP":ip}:{}),...(maxWait?{"X-Apology-Max-Retry-After":maxWait}:{})});
  };
  async function status(p, expected, code) {
   const r = await p;
@@ -188,15 +189,16 @@ test("private R2 delivery through named Service Binding", async t => {
   await status(open(ordinary.challenge,other),503,"DOWNLOADS_DISABLED");
   const scoped=await json(open(allowed.challenge,pilotDevice),201);
   assert.equal(scoped.version,version);
-  const recentReads=(releaseId,licenseId,count,bytes=10,age=0)=>database.prepare(`
+  const recentReads=(releaseId,licenseId,count,bytes=10,age=0,ipKey=null)=>database.prepare(`
    WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequence WHERE n<?)
-   INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes,ended_at,outcome)
-   SELECT lower(hex(randomblob(16))),?,?,unixepoch()-?,unixepoch()+120,0,?,unixepoch(),'served' FROM sequence
-  `).bind(count,releaseId,licenseId,age,bytes).run();
+   INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes,ended_at,outcome,ip_key)
+   SELECT lower(hex(randomblob(16))),?,?,unixepoch()-?,unixepoch()+120,0,?,unixepoch(),'served',? FROM sequence
+  `).bind(count,releaseId,licenseId,age,bytes,ipKey).run();
   await recentReads(pilot.id,pilotLicense.license.id,59);
   const bytes=await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),206);
   assert.deepEqual(Buffer.from(await bytes.arrayBuffer()),file.subarray(0,10));
-  await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
+  const requestsLimited=await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),429,"DOWNLOAD_LIMIT");
+  assert.ok(Number(requestsLimited.headers.get("Retry-After"))>=295);
   pilot=await json(patch("/releases/"+pilot.id,{state:"paused",expected_revision:pilot.revision}),200);
   await status(get(scoped.session_id,pilotDevice,"bytes=0-9"),403,"DOWNLOAD_DENIED");
   pilot=await json(patch("/releases/"+pilot.id,{state:"published",expected_revision:pilot.revision}),200);
@@ -212,12 +214,26 @@ test("private R2 delivery through named Service Binding", async t => {
   assert.equal(restricted.decision,"allow");
   await status(open(restricted.challenge,restrictedDevice),403,"ONLINE_ACTIVATION_REQUIRED");
   const largeChunk=32*1024*1024;
-  await recentReads(release.id,ordinary.license_id,44,largeChunk,180);
-  await recentReads(release.id,ordinary.license_id,3,largeChunk,301);
-  await recentReads(release.id,ordinary.license_id,1,1_500_000_000-44*largeChunk-10,120);
-  const last=await status(get(unscoped.session_id,other,"bytes=0-9"),206);
+  const sharedIp="192.0.2.1", otherIp="192.0.2.2", ipKey=sha(sharedIp);
+  const fetchRange=(ip,range="bytes=0-9")=>get(unscoped.session_id,other,range,randomUUID(),now(),ip);
+  await recentReads(pilot.id,pilotLicense.license.id,59,largeChunk,120,ipKey);
+  await recentReads(pilot.id,pilotLicense.license.id,1,2_000_000_000-59*largeChunk-1,120,ipKey);
+  await recentReads(pilot.id,pilotLicense.license.id,1,1,240,ipKey);
+  await recentReads(pilot.id,pilotLicense.license.id,3,largeChunk,301,ipKey);
+  const limited=await status(fetchRange(sharedIp),429,"DOWNLOAD_LIMIT");
+  const wait=Number(limited.headers.get("Retry-After"));
+  assert.ok(wait>=175 && wait<=180);
+  assert.equal((await limited.json()).error.retry_after,wait);
+  const legacy=await status(get(unscoped.session_id,other,"bytes=0-9",randomUUID(),now(),sharedIp,null),429,"DOWNLOAD_LIMIT");
+  assert.equal(legacy.headers.get("Retry-After"),"60");
+  const independent=await status(fetchRange(otherIp),206);
+  assert.deepEqual(Buffer.from(await independent.arrayBuffer()),file.subarray(0,10));
+  await database.prepare("UPDATE download_events SET at=at-180 WHERE ip_key=?").bind(ipKey).run();
+  await recentReads(pilot.id,pilotLicense.license.id,59,largeChunk,120,ipKey);
+  await recentReads(pilot.id,pilotLicense.license.id,1,2_000_000_000-59*largeChunk-10,120,ipKey);
+  const last=await status(fetchRange(sharedIp),206);
   assert.deepEqual(Buffer.from(await last.arrayBuffer()),file.subarray(0,10));
-  await status(get(unscoped.session_id,other,"bytes=0-0"),429,"DOWNLOAD_LIMIT");
+  await status(fetchRange(sharedIp,"bytes=0-0"),429,"DOWNLOAD_LIMIT");
  });
 
  await t.test("OTA is selected by source version and stays separate from full packages", async () => {

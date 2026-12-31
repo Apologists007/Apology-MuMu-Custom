@@ -9,7 +9,7 @@ const [program, archive, testFolder] = process.argv.slice(2).map(path => resolve
 const contents = await readFile(archive);
 const digest = createHash('sha256').update(contents).digest('base64url');
 
-for (const mode of ['retry', 'pause', 'cancel', 'digest', 'range', 'unavailable', 'throttled', 'resume', 'cached']) {
+for (const mode of ['retry', 'pause', 'cancel', 'digest', 'range', 'unavailable', 'throttled', 'quota-wait', 'resume', 'cached']) {
   const ranges = [];
   let throttle = 0;
   const server = createServer((request, response) => {
@@ -17,6 +17,10 @@ for (const mode of ['retry', 'pause', 'cancel', 'digest', 'range', 'unavailable'
     if (!range) return response.writeHead(400).end();
     const start = Number(range[1]), end = Number(range[2]);
     ranges.push({start, time:Date.now()});
+    if (mode === 'quota-wait') {
+      if (request.headers['x-apology-max-retry-after'] !== '300') return response.writeHead(400).end();
+      return response.writeHead(429, {'Retry-After':'300'}).end();
+    }
     if (mode === 'unavailable' || mode === 'throttled')
       return response.writeHead(mode === 'throttled' ? 429 : 503, {'Retry-After':'1'}).end();
     if (mode === 'retry' && ranges.length === 2) {
@@ -55,6 +59,9 @@ for (const mode of ['retry', 'pause', 'cancel', 'digest', 'range', 'unavailable'
     if (mode === 'unavailable' || mode === 'throttled') {
       assert.equal(result.length,0);
       assert.equal(ranges.length,7);
+    } else if (mode === 'quota-wait') {
+      assert.equal(result.length,0);
+      assert.equal(ranges.length,1);
     } else if (mode === 'range') assert.equal(result.length,0);
     else if (mode === 'digest') assert.equal(result.length,0);
     else if (mode === 'resume' || mode === 'cached') {

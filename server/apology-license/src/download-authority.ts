@@ -11,7 +11,7 @@ type Session = { device_key: string; bytes: number };
 const onlineRequired = () => fail("ONLINE_ACTIVATION_REQUIRED", 403, "Fresh online activation required.");
 const denied = () => fail("DOWNLOAD_DENIED", 403, "Download session or license is unavailable.");
 const replay = () => fail("REPLAY", 409, "Request already used.");
-const throttled = () => fail("DOWNLOAD_LIMIT", 429, "Download limit reached.", {}, {"Retry-After": "60"});
+const throttled = (seconds = 60) => fail("DOWNLOAD_LIMIT", 429, "Download limit reached.", {}, {"Retry-After": String(seconds)});
 const disabled = () => fail("DOWNLOADS_DISABLED", 503, "Downloads are paused.", {}, {"Retry-After": "60"});
 const notFound = () => fail("RELEASE_UNAVAILABLE", 404, "Release unavailable.");
 const releaseAccess = (license: string) => `(r.pilot_license_id=${license} OR (r.pilot_license_id IS NULL AND k.enabled=1))`;
@@ -113,18 +113,37 @@ async function authorize(req: Request, e: Env, d: DB, rid: string) {
  if (!session) return denied();
  await prove(session.device_key, o.proof, ["APOLOGY-DOWNLOAD-GET-V1", e.AUD, sid, requestId, timestamp, range]);
  const {offset, length} = rangeOf(range, session.bytes);
- const event = await q(d, `INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes)
-  SELECT ?,r.id,s.license_id,unixepoch(),min(unixepoch()+120,s.expires_at,coalesce(a.expires_at,unixepoch()+120)),?,?
+ const ipKey = req.headers.get("X-Download-IP-Key");
+ const event = await q(d, `INSERT INTO download_events(id,release_id,license_id,at,deadline,offset,bytes,ip_key)
+  SELECT ?,r.id,s.license_id,unixepoch(),min(unixepoch()+120,s.expires_at,coalesce(a.expires_at,unixepoch()+120)),?,?,?
   ${liveSession}
   AND NOT EXISTS(SELECT 1 FROM download_events WHERE license_id=s.license_id AND ended_at IS NULL AND deadline>unixepoch())
   AND (SELECT count(*)<? AND coalesce(sum(bytes),0)+?<=?
     FROM download_events WHERE license_id=s.license_id AND at>unixepoch()-?)
+  AND (SELECT coalesce(sum(bytes),0)+?<=?
+    FROM download_events WHERE ip_key=? AND at>unixepoch()-?)
   AND coalesce((SELECT reads FROM download_usage WHERE day=unixepoch()/86400),0)<?
-  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, sid, readWindowRequests, length, readWindowBytes, readWindowSeconds, readDaily).first<{deadline: number}>();
+  ON CONFLICT(id) DO NOTHING RETURNING deadline`, requestId, offset, length, ipKey, sid,
+  readWindowRequests, length, readWindowBytes, readWindowSeconds,
+  length, readWindowBytes, ipKey, readWindowSeconds, readDaily).first<{deadline: number}>();
  if (!event) {
   if (await first(d, "SELECT id FROM download_events WHERE id=?", requestId)) return replay();
-  if (!await first(d, `SELECT s.id ${liveSession}`, sid)) return denied();
-  return throttled();
+  const live = await first<{license_id: string}>(d, `SELECT s.license_id ${liveSession}`, sid);
+  if (!live) return denied();
+  // The newest event that puts either window over budget must expire before this range fits.
+  const wait = await first<{seconds: number | null}>(d, `WITH recent AS (
+   SELECT 1 AS scope, at, bytes FROM download_events WHERE license_id=? AND at>unixepoch()-?
+   UNION ALL
+   SELECT 2 AS scope, at, bytes FROM download_events WHERE ip_key=? AND at>unixepoch()-?
+  ), budgets AS (
+   SELECT scope, at, count(*) OVER newest AS requests, sum(bytes) OVER newest AS total
+   FROM recent WINDOW newest AS (PARTITION BY scope ORDER BY at DESC)
+  )
+  SELECT max(at)+?-unixepoch() AS seconds FROM budgets WHERE (scope=1 AND requests>=?) OR total+?>?`,
+   live.license_id, readWindowSeconds, ipKey, readWindowSeconds,
+   readWindowSeconds, readWindowRequests, length, readWindowBytes);
+  const maxWait = req.headers.get("X-Apology-Max-Retry-After") === String(readWindowSeconds) ? readWindowSeconds : 60;
+  return throttled(Math.min(wait?.seconds ?? 60, maxWait));
  }
  // Release identity and object metadata are immutable after a draft has been sealed.
  const release = await first<Release>(d, "SELECT r.* FROM download_events e JOIN releases r ON r.id=e.release_id WHERE e.id=?", requestId);

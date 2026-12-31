@@ -3,9 +3,10 @@ import { bytes, checkMethod, errorResponse, fail, hash, id, limit, now, readBody
 type DownloadEnv = { AUTHORITY: Fetcher; RELEASES: R2Bucket; DOWNLOAD_LIMIT: RateLimit; DOWNLOAD_ENABLED?: string };
 type Permit = { key: string; etag: string; size: number; version: string; offset: number; length: number; deadline: number };
 
-function authority(env: DownloadEnv, method: string, payload: unknown) {
+function authority(env: DownloadEnv, method: string, payload: unknown, extraHeaders: Record<string, string> = {}) {
  return env.AUTHORITY.fetch("https://download-authority.internal/" + method, {
-  method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+  method: "POST", headers: {"Content-Type": "application/json", ...extraHeaders},
+  body: JSON.stringify(payload)
  });
 }
 
@@ -14,13 +15,15 @@ async function finish(env: DownloadEnv, requestId: string, outcome: string) {
  await result.body?.cancel();
 }
 
-async function sendArchive(req: Request, env: DownloadEnv, ctx: ExecutionContext, sessionId: string, rid: string) {
+async function sendArchive(req: Request, env: DownloadEnv, ctx: ExecutionContext, sessionId: string, rid: string, ipKey: string) {
  const requestId = id(req.headers.get("X-Apology-Request"));
  const timestamp = req.headers.get("X-Apology-Time") ?? "";
  if (!/^\d{1,10}$/.test(timestamp)) return fail();
  const range = req.headers.get("Range") ?? "-";
  const auth = await authority(env, "authorize", {session_id: sessionId, request_id: requestId,
-  timestamp: Number(timestamp), range, proof: req.headers.get("X-Apology-Proof")});
+  timestamp: Number(timestamp), range, proof: req.headers.get("X-Apology-Proof")}, {
+  "X-Download-IP-Key": ipKey, "X-Apology-Max-Retry-After": req.headers.get("X-Apology-Max-Retry-After") ?? ""
+ });
  if (!auth.ok) return auth;
  const permit = await auth.json<Permit>();
  const {key, etag, size, version, offset, length, deadline} = permit;
@@ -71,8 +74,9 @@ export default {
    if (url.pathname !== "/v1/download-sessions" && !match) return fail("NOT_FOUND", 404, "Not found.");
    checkMethod(req, [match ? "GET" : "POST"]);
    if (env.DOWNLOAD_ENABLED !== "1") return unavailable();
-   await limit(env.DOWNLOAD_LIMIT, await hash(bytes(req.headers.get("CF-Connecting-IP") ?? "unknown")));
-   if (match) return await sendArchive(req, env, ctx, id(match[1]), rid);
+   const ipKey = await hash(bytes(req.headers.get("CF-Connecting-IP") ?? "unknown"));
+   await limit(env.DOWNLOAD_LIMIT, ipKey);
+   if (match) return await sendArchive(req, env, ctx, id(match[1]), rid, ipKey);
    return await authority(env, "session", (await readBody(req, 2048)).data);
   } catch (err) {
    return errorResponse(err, rid);

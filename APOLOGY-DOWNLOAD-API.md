@@ -53,6 +53,7 @@ APOLOGY-DOWNLOAD-SESSION-V1
 | `X-Apology-Request` | Новый случайный UUID v4 в нижнем регистре |
 | `X-Apology-Time` | UTC Unix seconds, допустимое расхождение ±60 секунд |
 | `X-Apology-Proof` | Base64url P1363, как для создания сессии |
+| `X-Apology-Max-Retry-After` | Необязательный заголовок со значением `300`. Клиент может ждать до 300 секунд после HTTP 429 |
 | `Range` | Одна строка `bytes=START-END`, `bytes=START-` либо `bytes=-LAST`. Для ZIP больше `max_range_bytes` указывайте границы каждого блока |
 
 ```text
