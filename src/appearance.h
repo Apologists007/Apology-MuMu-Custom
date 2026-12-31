@@ -28,6 +28,7 @@
 #include "gothic_style.h"
 
 #include "dragon.h"
+#include "fullscreen_toast.h"
 #include "wallpaper.h"
 
 class ApologyAppearance final : public QObject {
@@ -40,7 +41,8 @@ public:
           rgb(settings.value("appearance/rgb",false).toBool()),
           animated(settings.value("appearance/animated",true).toBool()),
           speed(qBound(1,settings.value("appearance/speed",32).toInt(),100)),
-          glow(qBound(0,settings.value("appearance/glow",28).toInt(),100)) {
+          glow(qBound(0,settings.value("appearance/glow",28).toInt(),100)),
+          fullscreenToast([this] { return palette(); }) {
         QApplication::setApplicationDisplayName("Apology");
         QApplication::setWindowIcon(apologyWindowIcon());
         timer.setInterval(42);
@@ -106,9 +108,9 @@ public:
             }
             if (id == "XantaresNotification" && !paintingNotification) {
                 paintingNotification = true;
-                QCoreApplication::sendEvent(widget, event);
+                const bool painted = fullscreenToast.paintWidget(widget, event);
                 paintingNotification = false;
-                drawNotificationBrand(widget);
+                if (!painted) drawNotificationBrand(widget);
                 return true;
             }
             if (id == "XantaresRgbBrand" || id == "AboutAnimatedBrand") {
@@ -858,6 +860,7 @@ private:
     QPointer<QTabBar> tabs;
     bool paintingSettings = false;
     bool paintingNotification = false;
+    apology_toast::FullscreenToast fullscreenToast;
     bool paintingMenu = false;
     QPointer<QWidget> home, brand, sample, boot;
     QTimer timer;

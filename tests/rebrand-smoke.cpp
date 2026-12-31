@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QDir>
+#include <QFile>
 #include <QGenericPlugin>
 #include <QImage>
 #include <QJsonArray>
@@ -13,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 #include <memory>
+#include "../src/fullscreen_toast.h"
 #include "../src/profile_path.h"
 
 int main(int argc, char **argv) {
@@ -25,8 +27,14 @@ int main(int argc, char **argv) {
     const QString oldProfile = root.filePath("XantaresSettingsLab/profiles.ini");
     const QString newProfile = root.filePath("Apology/profiles.ini");
     if (profileFile(root) != newProfile) return 2;
-    if (!root.mkdir("XantaresSettingsLab") || profileFile(root) != oldProfile) return 3;
-    if (!root.mkdir("Apology") || profileFile(root) != newProfile) return 4;
+    if (!root.mkdir("XantaresSettingsLab")) return 3;
+    QFile legacyProfile(oldProfile);
+    if (!legacyProfile.open(QIODevice::WriteOnly) || profileFile(root) != oldProfile) return 3;
+    legacyProfile.close();
+    if (!root.mkdir("Apology")) return 4;
+    QFile currentProfile(newProfile);
+    if (!currentProfile.open(QIODevice::WriteOnly) || profileFile(root) != newProfile) return 4;
+    currentProfile.close();
 
     QWidget overlay;
     overlay.setObjectName("RestartConfirmationOverlay");
@@ -112,4 +120,23 @@ int main(int argc, char **argv) {
     const auto withoutTitle = backdrop.grab().toImage();
     if (withTitle.copy(180,24,60,75) == withoutTitle.copy(180,24,60,75)) return 18;
     if (withTitle.copy(180,120,60,55) != withoutTitle.copy(180,120,60,55)) return 19;
+
+    const auto fullscreen = QStringLiteral("ПОЛНОЭКРАННЫЙ РЕЖИМ");
+    if (!apology_toast::isFullscreenMessage(fullscreen) ||
+        !apology_toast::isFullscreenMessage(QStringLiteral("Full screen mode")) ||
+        apology_toast::isFullscreenMessage(QStringLiteral("Android запущен"))) return 20;
+    for (const qreal dpr : {1., 1.5}) {
+        QImage toast(qRound(320*dpr), qRound(72*dpr), QImage::Format_ARGB32_Premultiplied);
+        toast.setDevicePixelRatio(dpr);
+        toast.fill(Qt::magenta);
+        QPainter painter(&toast);
+        const auto colors = apologyPalette(0, QColor(), QColor());
+        if (!apology_toast::paintFullscreen(painter, QRectF(0,0,320,72), fullscreen, colors)) return 21;
+        painter.end();
+        if (toast.pixelColor(0,0).alpha() != 0 ||
+            toast.pixelColor(qRound(150*dpr),qRound(64*dpr)) == QColor(Qt::magenta)) return 22;
+        const auto crest = toast.copy(qRound(14*dpr),qRound(16*dpr),qRound(40*dpr),qRound(40*dpr));
+        if (crest.pixelColor(crest.width()/2,crest.height()/2) ==
+            crest.pixelColor(0,crest.height()-1)) return 23;
+    }
 }

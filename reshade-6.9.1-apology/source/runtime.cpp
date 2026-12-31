@@ -685,6 +685,8 @@ bool reshade::runtime::resume_vulkan_swapchain()
 	_width = desc.texture.width;
 	_height = desc.texture.height;
 	_vulkan_effect_size_changed = _effect_permutations.front().width != _width || _effect_permutations.front().height != _height;
+	if (_vulkan_effect_size_changed)
+		_vulkan_effect_size_ready_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
 	_vulkan_swapchain_suspended = false;
 
 	log::message(log::level::info, "Resumed Vulkan effect runtime %p (%ux%u%s).", this, _width, _height,
@@ -841,12 +843,7 @@ bool reshade::runtime::update_vulkan_effect_size()
 			load_effects(_force_load_all_effects);
 	}
 
-	// Finish preparing the presenting size before rendering its first frame. A cache hit does not read the effect files.
-	for (std::thread &thread : _worker_threads)
-		if (thread.joinable())
-			thread.join();
-	while (is_loading())
-		update_effects();
+	// Let the normal per-frame update finish loading and initializing effects while the game presents.
 
 #if RESHADE_ADDON
 	if (next && next->gpu_bytes != 0)
@@ -916,8 +913,12 @@ void reshade::runtime::on_present()
 	if (!_is_initialized || _vulkan_swapchain_suspended)
 		return;
 
-	if (_vulkan_effect_size_changed && !update_vulkan_effect_size())
-		return;
+	if (_vulkan_effect_size_changed)
+	{
+		// A fullscreen transition can present an intermediate extent before the final one.
+		if (std::chrono::steady_clock::now() < _vulkan_effect_size_ready_at || !update_vulkan_effect_size())
+			return;
+	}
 
 #if RESHADE_ADDON
 	_is_in_present_call = true;
@@ -4039,7 +4040,7 @@ void reshade::runtime::update_effects()
 void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource_view rtv, api::resource_view rtv_srgb)
 {
 	// Do not render effects twice in a frame
-	if (_effects_rendered_this_frame)
+	if (_vulkan_effect_size_changed || _effects_rendered_this_frame)
 		return;
 	_effects_rendered_this_frame = true;
 
