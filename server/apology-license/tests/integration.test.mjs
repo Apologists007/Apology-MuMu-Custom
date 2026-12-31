@@ -66,6 +66,53 @@ test("D1 + real Workers runtime end-to-end contract",async t=>{
  assert.ok(events.some(event=>event.action==="grant.update" && event.reason==="Rotation test"));
  assert.ok(events.some(event=>event.action==="license.rotate" && event.reason==="No reason provided."));
  });
- await t.test("one-time sale codes; no plaintext stored; issuance replay",async()=>{let o={customer_id:c.id,grants:[grants[0]],reason:"New sale"},iid=randomUUID(),a=ok(await adm("/licenses","POST",o,{"Idempotency-Key":iid}),201);let b=await adm("/licenses","POST",o,{"Idempotency-Key":iid});assert.equal(b.status,409);let raw=JSON.stringify(await database.prepare("SELECT * FROM admin_idempotency").all());assert.ok(!raw.includes(a.license_key));assert.ok(!JSON.stringify(await database.prepare("SELECT * FROM licenses").all()).includes(a.license_key));let r=ok(await adm("/licenses/"+a.license.id+"/rotate-key","POST",{expected_revision:1,reason:"Rotate sale code"}),200);assert.notEqual(r.license_key,a.license_key);assert.equal((await challenge(a.license_key,p256(),windows,"windows_software",101)).j.error.code,"ACTIVATION_DENIED")});
+ await t.test("license search and stable sort across pages",async()=>{
+  const buyer=await customer("order_Sort");
+  const first=await license(buyer), second=await license(buyer);
+  const ids=[first.license.id,second.license.id].sort();
+  await database.prepare("UPDATE licenses SET created_at=? WHERE customer_id=?").bind(123,buyer.id).run();
+  for(const [sort,order] of [["newest",ids.slice().reverse()],["oldest",ids],["customer",ids]]){
+   const path="/licenses?match=exact&q=ORDER_SORT&sort="+sort+"&limit=1";
+   const firstPage=ok(await adm(path),200);
+   assert.equal(firstPage.items[0].id,order[0]);
+   assert.equal(firstPage.items[0].customer_reference,buyer.reference);
+   assert.equal(Object.hasOwn(firstPage.items[0],"at"),false);
+   const next=ok(await adm(path+"&cursor="+firstPage.next_cursor),200);
+   assert.equal(next.items[0].id,order[1]);
+   assert.equal(next.next_cursor,null);
+   assert.equal((await adm(path.replace("ORDER_SORT","other")+"&cursor="+firstPage.next_cursor)).status,400);
+  }
+  assert.deepEqual(ok(await adm("/licenses?match=contains&q=er_so"),200).items.map(item=>item.id),ids);
+  assert.equal(ok(await adm("/licenses?match=exact&q=er_so"),200).items.length,0);
+  assert.equal(ok(await adm("/licenses?q=%25"),200).items.length,0);
+  assert.equal(ok(await adm("/licenses?q="+a1.activation_id),200).items[0].id,l1.id);
+  assert.equal(ok(await adm("/customers?q=order_S"),200).items[0].id,buyer.id);
+  assert.equal(ok(await adm("/customers?match=exact&q=order_S"),200).items.length,0);
+ });
+ await t.test("issue, reveal, rotate and recover an archived code without plaintext storage",async()=>{
+  const payload={customer_id:c.id,grants:[grants[0]],reason:"New sale"},iid=randomUUID();
+  const original=ok(await adm("/licenses","POST",payload,{"Idempotency-Key":iid}),201);
+  const path="/licenses/"+original.license.id,reveal=path+"/reveal-key";
+  assert.equal((await adm("/licenses","POST",payload,{"Idempotency-Key":iid})).status,409);
+  assert.equal(ok(await adm(reveal,"POST",{}),200).license_key,original.license_key);
+  await database.prepare("DELETE FROM license_key_archive WHERE license_id=?").bind(original.license.id).run();
+  assert.equal(ok(await adm(path),200).key_available,false);
+  assert.equal((await adm(reveal,"POST",{})).j.error.code,"LICENSE_KEY_UNAVAILABLE");
+  const rotated=ok(await adm(path+"/rotate-key","POST",{expected_revision:1,reason:"Rotate sale code"}),200);
+  assert.notEqual(rotated.license_key,original.license_key);
+  assert.equal(ok(await adm(reveal,"POST",{}),200).license_key,rotated.license_key);
+  assert.equal((await challenge(original.license_key,p256(),windows,"windows_software",101)).j.error.code,"ACTIVATION_DENIED");
+  const events=ok(await adm("/audit?scope_id="+original.license.id),200).items;
+  assert.equal(events.filter(event=>event.action==="license.key.reveal").length,2);
+  for(const table of ["licenses","license_key_archive","admin_idempotency","admin_audit"]){
+   const stored=JSON.stringify(await database.prepare("SELECT * FROM "+table).all());
+   assert.ok(!stored.includes(original.license_key));
+   assert.ok(!stored.includes(rotated.license_key));
+  }
+  const other=await license(c);
+  const {ciphertext}=await database.prepare("SELECT ciphertext FROM license_key_archive WHERE license_id=?").bind(other.license.id).first();
+  await database.prepare("UPDATE license_key_archive SET ciphertext=? WHERE license_id=?").bind(ciphertext,original.license.id).run();
+  assert.equal((await adm(reveal,"POST",{})).status,503);
+ });
  await t.test("expired challenge and signed keyset configuration mismatch",async()=>{let c=await customer("expiry-test"),{license_key:key}=await license(c),d=p256(),ch=ok(await challenge(key,d,windows,"windows_software",101),201);await database.prepare("UPDATE challenges SET expires_at=0 WHERE id=?").bind(ch.challenge_id).run();assert.equal((await exch(ch,d)).j.error.code,"CHALLENGE_EXPIRED");await database.prepare("UPDATE signing_policy SET generation=2").run();assert.equal((await api("/keyset")).status,503)});
 });
