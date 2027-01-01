@@ -321,6 +321,7 @@ namespace reshade
 
 		bool _effects_enabled = true;
 		bool _effects_rendered_this_frame = false;
+		bool _smaa_rendered_this_frame = false;
 		unsigned int _effects_key_data[4] = {};
 
 		std::chrono::system_clock::time_point _current_time;

@@ -53,10 +53,15 @@ TutorialProgress=4
 uniform uint frame < source = "framecount"; >;
 float4 PS(float4 pos : SV_Position) : SV_Target
 {
-    float v = (pos.x >= 180 && pos.x < BUFFER_WIDTH / 2 + (frame % 2)) ? 1.0 : 0.0;
-    // Moving stripes over most of the frame, plus two isolated reference edges.
-    if (abs(pos.x - BUFFER_WIDTH / 2) > 32 && abs(pos.x - 180) > 32)
-        v = ((uint(pos.x) + frame * 2) % 8) < 4 ? 1.0 : 0.0;
+    uint x=uint(pos.x), y=uint(pos.y);
+    float v=frac(float((x+frame)%37)/37.0 + float(y%23)/35.0);
+    if (frame==213) v=frac(float((x+frame+151)%37)/37.0 + float((y+13)%23)/35.0);
+    if (frame==223) v=0;
+    if (abs(pos.x-180)<20) v=x>=180 ? 1 : 0;
+    if (abs(pos.x-300)<20) v=x==300 ? .49+.04*(frame%2) : (x<300 ? .2 : .8);
+    if (abs(pos.x-420)<20) v=x>=410+(y/3)%18 ? 1 : 0;
+    if (abs(pos.x-962)<24) v=x<962+(frame%2) ? 1 : 0;
+    if (abs(pos.y-702)<20) v=y<702+(frame%2) ? 1 : 0;
     return float4(v,v,v,1.0);
 }
 "@
@@ -79,6 +84,8 @@ technique ApologySmoke
  try {
    if($api -eq 'vulkan'){
      $env:DISABLE_VK_LAYER_reshade_1='1'
+   }
+   if($api -eq 'vulkan' -and !$Motion){
      if(!(Test-Path -LiteralPath $registration)){
        New-Item -Path $registration | Out-Null
        $created=$true
@@ -88,7 +95,8 @@ technique ApologySmoke
    }
    $mode = if ($Motion) { 'motion' } elseif ($Empty) { 'empty' } elseif ($Extras) { '' } else { 'stock' }
    $test=Start-Process -WindowStyle Hidden -FilePath $testExe -ArgumentList ('"{0}" "{1}" {2}' -f "$stage\ReShade64.dll",$api,$mode) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
-   if(!$test.WaitForExit(22000)){
+   $timeout = if ($Motion) { 45000 } else { 22000 }
+   if(!$test.WaitForExit($timeout)){
      Stop-Process -Id $test.Id
      throw "$api smoke timed out. See $stage"
    }

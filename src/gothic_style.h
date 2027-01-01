@@ -389,6 +389,7 @@ inline QString sheet(const ApologyPalette &c) {
         QFrame[apologySeparator=true] { background:%2; border:0; }
         QWidget#CrosshairGalleryTile { background:%3; border:1px solid %2; }
         QWidget#QuickInputResponse { background:%4; border:1px solid %2; }
+        QScrollArea#QuickPerformanceScroll, QWidget#QuickPerformanceViewport, QWidget#QuickPerformance,
         QScrollArea#QuickCaptureScroll, QWidget#QuickCaptureViewport,
         QWidget#QuickCapture, QWidget#QuickSensitivity { background:transparent; border:0; }
         QTabWidget#QuickSettingsTabs::pane { border:0; background:transparent; }

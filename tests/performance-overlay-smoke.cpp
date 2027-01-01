@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QScrollBar>
 #include <QEventLoop>
 #include <QStandardPaths>
 #include <QPushButton>
@@ -90,6 +91,30 @@ int main(int argc,char **argv) {
             menu.set_level(level);
             if (renderer.level()!=(level>3 ? 0 : level)) return 29;
         }
+        auto *controls=vulkanControls(&host,[] { return GetCurrentProcessId(); });
+        auto *mode=controls->findChild<QComboBox *>("PerformanceGraphics");
+        auto *blur=controls->findChild<QComboBox *>("PerformanceMotionBlur");
+        auto *mix=controls->findChild<QPushButton *>("PerformanceBlend");
+        auto *amount=controls->findChild<QSlider *>("PerformanceBlendStrength");
+        auto *status=controls->findChild<QLabel *>("PerformanceVulkanStatus");
+        if (!mode || !mix || !amount || !status || !blur || mode->count()!=3 ||
+            mode->currentIndex() || mix->isChecked() || !amount->isHidden() || amount->value()!=15) return 31;
+        mode->setCurrentIndex(2);
+        blur->setCurrentIndex(3);
+        const auto before=renderer.read();
+        mix->click();
+        if (!renderer.read().blend || renderer.read().active_blur() || renderer.read().temporal() ||
+            amount->isHidden() || blur->isEnabled() || !status->text().contains("на паузе")) return 32;
+        amount->setValue(27);
+        if (renderer.read().strength!=27) return 33;
+        mix->click();
+        const auto after=renderer.read();
+        if (after.revision==before.revision || after.blend || after.active_blur()!=3 || !after.temporal() ||
+            !amount->isHidden() || !blur->isEnabled() || !status->isHidden()) return 34;
+        QWheelEvent wheel(QPointF(),QPointF(),QPoint(),QPoint(0,120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(mode,&wheel);
+        if (wheel.isAccepted() || mode->currentIndex()!=2) return 35;
+        delete controls;
         renderer.set_failed(true);
         if (!menu.failed()) return 30;
     }
@@ -148,13 +173,36 @@ int main(int argc,char **argv) {
 
     int tabCreated=0;
     QuickSettingsPanel quick(&host,[](const SensitivityValues &) {return false;},[] {},[] {},[] {},"F6",{},
-        [&](QWidget *where) {++tabCreated; return new QWidget(where);});
+        [&](QWidget *where) {
+            ++tabCreated;
+            return controller.createPane(where,[](bool) {},[](const QKeySequence &) {return QString();},
+                [] {},[] {return QString();});
+        });
     auto *tabs=quick.findChild<QTabWidget *>("QuickSettingsTabs");
     if (!tabs || tabs->count()!=3 || tabs->tabText(2)!="Performance" || tabCreated) return 15;
     tabs->setCurrentIndex(2);
     tabs->setCurrentIndex(0);
     tabs->setCurrentIndex(2);
     if (tabCreated!=1) return 16;
+
+    quick.resize(640,320);
+    quick.show();
+    app.processEvents();
+    auto *scroll=quick.findChild<QScrollArea *>("QuickPerformanceScroll");
+    if (scroll && scroll->widget()) QTextStream(stderr)<<"Performance scroll "<<scroll->width()<<"x"<<scroll->height()
+        <<" content "<<scroll->widget()->width()<<"x"<<scroll->widget()->height()
+        <<" max "<<scroll->horizontalScrollBar()->maximum()<<"/"<<scroll->verticalScrollBar()->maximum()<<Qt::endl;
+    if (!scroll || !scroll->widget() || scroll->verticalScrollBar()->maximum()<=0 ||
+        scroll->horizontalScrollBar()->maximum()>0) return 36;
+    scroll->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMaximum);
+    if (scroll->verticalScrollBar()->value()<=0) return 37;
+    scroll->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMinimum);
+    if (scroll->verticalScrollBar()->value()!=0) return 38;
+    quick.resize(580,300);
+    app.processEvents();
+    scroll->ensureWidgetVisible(scroll->findChild<QPushButton *>("PerformanceSave"));
+    if (!scroll->verticalScrollBar()->value()) return 39;
+    quick.hide();
 
     Options live;
     live.mask=(1u<<Count)-1;

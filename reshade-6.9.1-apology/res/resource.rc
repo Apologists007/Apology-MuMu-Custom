@@ -68,6 +68,10 @@ IDB_MAIN_ICON           RCDATA                  "main_icon_small.png"
 
 IDR_MOTION_VS           RCDATA                  "shaders\\motion.vert.spv"
 IDR_MOTION_PS           RCDATA                  "shaders\\motion.frag.spv"
+IDR_MOTION_EDGES        RCDATA                  "shaders\\motion_edges.frag.spv"
+IDR_MOTION_WEIGHTS      RCDATA                  "shaders\\motion_weights.frag.spv"
+IDR_MOTION_FLOW         RCDATA                  "shaders\\motion_flow.frag.spv"
+IDR_MOTION_SCENE        RCDATA                  "shaders\\motion_scene.frag.spv"
 
 IDR_COPY_PS             RCDATA                  "shaders\\copy_ps.cso"
 

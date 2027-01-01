@@ -147,6 +147,10 @@ set(RESHADE_SOURCE_WINDOWS
   source/windows/xinput.cpp
 )
 
+# Make shader-only edits invalidate the Windows resource object with Ninja.
+file(GLOB motion_shaders CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/shaders/motion*.spv")
+set_property(SOURCE res/resource.rc APPEND PROPERTY OBJECT_DEPENDS "${motion_shaders}")
+
 # Source files containing the DirectX hooks and backend
 set(RESHADE_SOURCE_DIRECTX
   source/d2d1/d2d1.cpp

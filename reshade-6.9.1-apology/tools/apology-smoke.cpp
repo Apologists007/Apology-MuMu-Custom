@@ -369,103 +369,118 @@ static void vulkan(HWND hwnd)
 	DEVICE(DestroySemaphore);
 	VkQueue queue;
 	GetDeviceQueue(device, family, 0, &queue);
-	VkSurfaceCapabilitiesKHR caps;
-	VK_REQUIRE(GetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps));
-	VK_REQUIRE(GetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr));
-	std::vector<VkSurfaceFormatKHR> formats(count);
-	VK_REQUIRE(GetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data()));
-	REQUIRE(count != 0);
-	VkSurfaceFormatKHR format = formats[0];
-	for (const auto &value : formats)
-		if (value.format == VK_FORMAT_B8G8R8A8_UNORM)
-			format = value;
-	VkSwapchainCreateInfoKHR swap_info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
-	swap_info.surface = surface;
-	swap_info.minImageCount = caps.minImageCount;
-	swap_info.imageFormat = format.format;
-	swap_info.imageColorSpace = format.colorSpace;
-	swap_info.imageExtent = caps.currentExtent;
-	swap_info.imageArrayLayers = 1;
-	swap_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-	swap_info.preTransform = caps.currentTransform;
-	swap_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-	swap_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-	swap_info.clipped = VK_TRUE;
-	VkSwapchainKHR swapchain;
-	VK_REQUIRE(CreateSwapchainKHR(device, &swap_info, nullptr, &swapchain));
-	VK_REQUIRE(GetSwapchainImagesKHR(device, swapchain, &count, nullptr));
-	std::vector<VkImage> images(count);
-	VK_REQUIRE(GetSwapchainImagesKHR(device, swapchain, &count, images.data()));
-	VkCommandPoolCreateInfo pool_info{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
-	pool_info.queueFamilyIndex = family;
-	VkCommandPool pool;
-	VK_REQUIRE(CreateCommandPool(device, &pool_info, nullptr, &pool));
-	VkCommandBufferAllocateInfo allocate{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-	allocate.commandPool = pool;
-	allocate.commandBufferCount = count;
-	std::vector<VkCommandBuffer> commands(count);
-	VK_REQUIRE(AllocateCommandBuffers(device, &allocate, commands.data()));
-	for (uint32_t i = 0; i < count; ++i)
+	const auto run_swapchain = [&](unsigned frames) {
+		VkSurfaceCapabilitiesKHR caps;
+		VK_REQUIRE(GetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &caps));
+		VK_REQUIRE(GetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr));
+		std::vector<VkSurfaceFormatKHR> formats(count);
+		VK_REQUIRE(GetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data()));
+		REQUIRE(count != 0);
+		VkSurfaceFormatKHR format = formats[0];
+		for (const auto &value : formats)
+			if (value.format == VK_FORMAT_B8G8R8A8_UNORM)
+				format = value;
+		VkSwapchainCreateInfoKHR swap_info{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
+		swap_info.surface = surface;
+		swap_info.minImageCount = caps.minImageCount;
+		swap_info.imageFormat = format.format;
+		swap_info.imageColorSpace = format.colorSpace;
+		swap_info.imageExtent = caps.currentExtent;
+		swap_info.imageArrayLayers = 1;
+		swap_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+		swap_info.preTransform = caps.currentTransform;
+		swap_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+		swap_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+		swap_info.clipped = VK_TRUE;
+		VkSwapchainKHR swapchain;
+		VK_REQUIRE(CreateSwapchainKHR(device, &swap_info, nullptr, &swapchain));
+		VK_REQUIRE(GetSwapchainImagesKHR(device, swapchain, &count, nullptr));
+		std::vector<VkImage> images(count);
+		VK_REQUIRE(GetSwapchainImagesKHR(device, swapchain, &count, images.data()));
+		VkCommandPoolCreateInfo pool_info{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
+		pool_info.queueFamilyIndex = family;
+		VkCommandPool pool;
+		VK_REQUIRE(CreateCommandPool(device, &pool_info, nullptr, &pool));
+		VkCommandBufferAllocateInfo allocate{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+		allocate.commandPool = pool;
+		allocate.commandBufferCount = count;
+		std::vector<VkCommandBuffer> commands(count);
+		VK_REQUIRE(AllocateCommandBuffers(device, &allocate, commands.data()));
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			const auto command = commands[i];
+			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+			VK_REQUIRE(BeginCommandBuffer(command, &begin));
+			VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+			barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+			barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			barrier.image = images[i];
+			barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+			CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &barrier);
+			VkClearColorValue color = { .12f, .20f, .29f, 1.f };
+			CmdClearColorImage(command, images[i], barrier.newLayout, &color, 1, &barrier.subresourceRange);
+			barrier.oldLayout = barrier.newLayout;
+			barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+			barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+			barrier.dstAccessMask = 0;
+			CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+				0, 0, nullptr, 0, nullptr, 1, &barrier);
+			VK_REQUIRE(EndCommandBuffer(command));
+		}
+		VkSemaphoreCreateInfo sem_info{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+		VkSemaphore acquired, rendered;
+		VK_REQUIRE(CreateSemaphore(device, &sem_info, nullptr, &acquired));
+		VK_REQUIRE(CreateSemaphore(device, &sem_info, nullptr, &rendered));
+		for (unsigned int frame = 0; frame < frames; ++frame)
+		{
+			if (!test_motion) frame_input(hwnd, frame);
+			uint32_t image_index;
+			VK_REQUIRE(AcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &image_index));
+			const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+			VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			submit.waitSemaphoreCount = 1;
+			submit.pWaitSemaphores = &acquired;
+			submit.pWaitDstStageMask = &stage;
+			submit.commandBufferCount = 1;
+			submit.pCommandBuffers = &commands[image_index];
+			submit.signalSemaphoreCount = 1;
+			submit.pSignalSemaphores = &rendered;
+			VK_REQUIRE(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+			VkPresentInfoKHR present{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+			present.waitSemaphoreCount = 1;
+			present.pWaitSemaphores = &rendered;
+			present.swapchainCount = 1;
+			present.pSwapchains = &swapchain;
+			present.pImageIndices = &image_index;
+			const auto result = QueuePresentKHR(queue, &present);
+			if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) fail("QueuePresentKHR", result);
+			VK_REQUIRE(DeviceWaitIdle(device));
+			if (test_motion) motion_test::verify();
+		}
+		REQUIRE(runtime != nullptr);
+		if (!test_motion) test_effect();
+		DestroySemaphore(device, rendered, nullptr);
+		DestroySemaphore(device, acquired, nullptr);
+		DestroyCommandPool(device, pool, nullptr);
+		DestroySwapchainKHR(device, swapchain, nullptr);
+	};
+	run_swapchain(test_motion ? motion_test::total : 150);
+	if (test_motion)
 	{
-		const auto command = commands[i];
-		VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-		VK_REQUIRE(BeginCommandBuffer(command, &begin));
-		VkImageMemoryBarrier barrier{ VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
-		barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-		barrier.image = images[i];
-		barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-		CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-			0, 0, nullptr, 0, nullptr, 1, &barrier);
-		VkClearColorValue color = { .12f, .20f, .29f, 1.f };
-		CmdClearColorImage(command, images[i], barrier.newLayout, &color, 1, &barrier.subresourceRange);
-		barrier.oldLayout = barrier.newLayout;
-		barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-		barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		barrier.dstAccessMask = 0;
-		CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-			0, 0, nullptr, 0, nullptr, 1, &barrier);
-		VK_REQUIRE(EndCommandBuffer(command));
+		// Resize only our non-activating, off-screen test window.
+		for (const auto extent : { VkExtent2D{1280,720}, VkExtent2D{1920,1080} })
+		{
+			motion_test::begin_resize(extent.width,extent.height);
+			REQUIRE(SetWindowPos(hwnd, nullptr, 0, 0, extent.width, extent.height,
+				SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER));
+			run_swapchain(64);
+			motion_test::end_resize();
+		}
+		motion_test::finish();
 	}
-	VkSemaphoreCreateInfo sem_info{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
-	VkSemaphore acquired, rendered;
-	VK_REQUIRE(CreateSemaphore(device, &sem_info, nullptr, &acquired));
-	VK_REQUIRE(CreateSemaphore(device, &sem_info, nullptr, &rendered));
-	for (unsigned int frame = 0; frame < 150; ++frame)
-	{
-		if (!test_motion) frame_input(hwnd, frame);
-		uint32_t image_index;
-		VK_REQUIRE(AcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &image_index));
-		const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-		VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-		submit.waitSemaphoreCount = 1;
-		submit.pWaitSemaphores = &acquired;
-		submit.pWaitDstStageMask = &stage;
-		submit.commandBufferCount = 1;
-		submit.pCommandBuffers = &commands[image_index];
-		submit.signalSemaphoreCount = 1;
-		submit.pSignalSemaphores = &rendered;
-		VK_REQUIRE(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-		VkPresentInfoKHR present{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-		present.waitSemaphoreCount = 1;
-		present.pWaitSemaphores = &rendered;
-		present.swapchainCount = 1;
-		present.pSwapchains = &swapchain;
-		present.pImageIndices = &image_index;
-		const auto result = QueuePresentKHR(queue, &present);
-		if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) fail("QueuePresentKHR", result);
-		VK_REQUIRE(DeviceWaitIdle(device));
-		if (test_motion) motion_test::verify();
-	}
-	REQUIRE(runtime != nullptr);
-	if (test_motion) motion_test::finish();
-	else test_effect();
-	DestroySemaphore(device, rendered, nullptr);
-	DestroySemaphore(device, acquired, nullptr);
-	DestroyCommandPool(device, pool, nullptr);
-	DestroySwapchainKHR(device, swapchain, nullptr);
 	DestroyDevice(device, nullptr);
 	DestroySurfaceKHR(instance, surface, nullptr);
 	DestroyInstance(instance, nullptr);

@@ -1000,13 +1000,16 @@ void reshade::runtime::on_present()
 		if (client && apology_rights::allows(::apology::licensing::Feature::performance) && get_hwnd())
 		{
 			if (!_motion_blur) _motion_blur = std::make_unique<motion_blur>(_device);
-			const int level = _motion_blur->session.level();
-			bool paused = level && GetAncestor(static_cast<HWND>(get_hwnd()), GA_ROOT) != GetForegroundWindow();
+			const auto options = _motion_blur->session.read();
+			// F6 is an owned Qt tool window. Keep the preview live inside the
+			// player family, invalidate history when another app takes focus.
+			bool paused = options.active() && GetAncestor(static_cast<HWND>(get_hwnd()), GA_ROOTOWNER) !=
+				GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
 #if RESHADE_GUI
 			paused |= _show_overlay;
 #endif
 			_motion_blur->render(cmd_list, back_buffer_resource, _back_buffer_targets[back_buffer_index],
-				api::format_to_default_typed(_back_buffer_format, 0), _width, _height, level, paused);
+				api::format_to_default_typed(_back_buffer_format, 0), _width, _height, options, paused, _smaa_rendered_this_frame);
 		}
 	}
 
@@ -1202,6 +1205,7 @@ void reshade::runtime::on_present()
 	_is_in_present_call = false;
 #endif
 	_effects_rendered_this_frame = false;
+	_smaa_rendered_this_frame = false;
 
 	// Backup key states from the last processed frame so that state transitions can be identified
 	std::copy_n(_keys, std::size(_keys), _last_keys);
@@ -4318,6 +4322,12 @@ void reshade::runtime::render_effects(api::command_list *cmd_list, api::resource
 		}
 
 		render_technique(tech, cmd_list, back_buffer_resource, rtv, rtv_srgb, permutation_index);
+		// Only count passes actually selected for this frame, including the
+		// iMMERSE resolve (its prepass alone does not apply SMAA).
+		if (_stricmp(tech.name.c_str(), "SMAA") == 0 ||
+			_stricmp(tech.name.c_str(), "MartysMods_AntiAliasing") == 0 ||
+			_stricmp(tech.name.c_str(), "SMAA_1X") == 0)
+			_smaa_rendered_this_frame = true;
 
 		if (tech.time_left > 0)
 		{

@@ -261,13 +261,15 @@ public:
         crossLayout->addWidget(notice,1);
         tabs->addTab(crosshair,"Crosshair");
         if (performancePane) {
-            auto *slot=new QWidget(tabs);
-            auto *body=new QVBoxLayout(slot);
-            body->setContentsMargins(0,0,0,0);
-            const int index=tabs->addTab(slot,QStringLiteral("Performance"));
-            connect(tabs,&QTabWidget::currentChanged,slot,
-                [slot,body,index,create=std::move(performancePane)](int selected) {
-                    if (selected==index && body->count()==0) body->addWidget(create(slot));
+            auto *scroll = new QScrollArea(tabs);
+            scroll->setObjectName("QuickPerformanceScroll");
+            scroll->viewport()->setObjectName("QuickPerformanceViewport");
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setWidgetResizable(true);
+            const int index = tabs->addTab(scroll, QStringLiteral("Performance"));
+            connect(tabs,&QTabWidget::currentChanged,scroll,
+                [scroll,index,create=std::move(performancePane)](int selected) {
+                    if (selected == index && !scroll->widget()) scroll->setWidget(create(scroll));
                 });
         }
         if (capturePane) {
