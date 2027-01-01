@@ -165,6 +165,9 @@ static void fail(const char *what, int code)
 #define REQUIRE(x) do { if (!(x)) fail(#x, GetLastError()); } while (false)
 #define VK_REQUIRE(x) do { const auto result = (x); if (result != VK_SUCCESS) fail(#x, result); } while (false)
 
+#include "motion-smoke.hpp"
+static bool test_motion = false, test_empty = false;
+
 static void frame_input(HWND hwnd, unsigned int frame)
 {
 	current_frame = frame;
@@ -201,6 +204,12 @@ static void frame_input(HWND hwnd, unsigned int frame)
 static void test_effect()
 {
 	const auto technique = runtime->find_technique("Smoke.fx", "ApologySmoke");
+	if (test_empty)
+	{
+		REQUIRE(!technique.handle && openings == 1 && overlay_frames > 0);
+		std::puts("Empty preset skipped Smoke.fx and the overlay opened.");
+		return;
+	}
 	REQUIRE(technique.handle != 0);
     if (stock_overlay)
     {
@@ -426,7 +435,7 @@ static void vulkan(HWND hwnd)
 	VK_REQUIRE(CreateSemaphore(device, &sem_info, nullptr, &rendered));
 	for (unsigned int frame = 0; frame < 150; ++frame)
 	{
-		frame_input(hwnd, frame);
+		if (!test_motion) frame_input(hwnd, frame);
 		uint32_t image_index;
 		VK_REQUIRE(AcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &image_index));
 		const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
@@ -448,9 +457,11 @@ static void vulkan(HWND hwnd)
 		const auto result = QueuePresentKHR(queue, &present);
 		if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) fail("QueuePresentKHR", result);
 		VK_REQUIRE(DeviceWaitIdle(device));
+		if (test_motion) motion_test::verify();
 	}
 	REQUIRE(runtime != nullptr);
-	test_effect();
+	if (test_motion) motion_test::finish();
+	else test_effect();
 	DestroySemaphore(device, rendered, nullptr);
 	DestroySemaphore(device, acquired, nullptr);
 	DestroyCommandPool(device, pool, nullptr);
@@ -487,7 +498,10 @@ int wmain(int argc, wchar_t **argv)
 	SetUnhandledExceptionFilter(report_crash);
 	if (argc != 3 && argc != 4) return 2;
 	stock_overlay = argc == 4 && wcscmp(argv[3], L"stock") == 0;
-	restart = argc == 4 && !stock_overlay;
+	test_motion = argc == 4 && wcscmp(argv[3], L"motion") == 0;
+	test_empty = argc == 4 && wcscmp(argv[3], L"empty") == 0;
+	stock_overlay |= test_empty;
+	restart = argc == 4 && !stock_overlay && !test_motion;
 	test_key = restart ? VK_F10 : VK_DELETE;
 	stage_path = std::filesystem::path(argv[1]).parent_path();
 	layer = LoadLibraryW(argv[1]);
@@ -495,6 +509,7 @@ int wmain(int argc, wchar_t **argv)
 	const auto module = GetModuleHandleW(nullptr);
 	REQUIRE(reshade::register_addon(module, layer));
 	reshade::register_event<reshade::addon_event::init_effect_runtime>(on_runtime);
+	if (test_motion) reshade::register_event<reshade::addon_event::reshade_present>(motion_test::record);
 	reshade::register_event<reshade::addon_event::reshade_overlay>(on_overlay);
 	reshade::register_event<reshade::addon_event::reshade_open_overlay>(on_open);
 	WNDCLASSW wc{};
@@ -504,7 +519,8 @@ int wmain(int argc, wchar_t **argv)
 	wc.lpfnWndProc = DefWindowProcW;
 	REQUIRE(RegisterClassW(&wc) != 0);
 	const HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Apology isolated test",
-		WS_POPUP, -10000, -10000, 768, 560, nullptr, nullptr, module, nullptr);
+		WS_POPUP, -10000, -10000, test_motion ? motion_test::width : 768,
+		test_motion ? motion_test::height : 560, nullptr, nullptr, module, nullptr);
 	REQUIRE(hwnd != nullptr);
 	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 	if (wcscmp(argv[2], L"vulkan") == 0)

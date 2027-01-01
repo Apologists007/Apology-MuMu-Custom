@@ -14,6 +14,8 @@
 #define IDR_IMGUI_VS_SPIRV              110
 #define IDR_MIPMAP_CS                   111
 #define IDR_MIPMAP_CS_GLSL              112
+#define IDR_MOTION_VS                   113
+#define IDR_MOTION_PS                   114
 #define IDB_MAIN_ICON                   600
 #define IDR_LICENSE_GLAD                701
 #define IDR_LICENSE_IMGUI               702

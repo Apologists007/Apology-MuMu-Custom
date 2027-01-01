@@ -1,4 +1,9 @@
-param([switch]$Extras)
+[CmdletBinding(DefaultParameterSetName='Stock')]
+param(
+    [Parameter(ParameterSetName='Extras')][switch]$Extras,
+    [Parameter(ParameterSetName='Motion')][switch]$Motion,
+    [Parameter(ParameterSetName='Empty')][switch]$Empty
+)
 
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
@@ -7,7 +12,7 @@ Set-Location -LiteralPath $source
 Set-ApologyBuildEnvironment
 $testRoot=Join-Path "$source\.build" ("smoke-"+[guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $testRoot | Out-Null
-& cl.exe /nologo /std:c++17 /DIMGUI_DISABLE_OBSOLETE_FUNCTIONS /DIMGUI_DISABLE_FILE_FUNCTIONS /DIMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS /EHsc /MT /utf-8 /Iinclude /Ideps/imgui /Ideps/glad/target/include "/Fo:$testRoot\smoke.obj" "/Fe:$testRoot\smoke.exe" tools/apology-smoke.cpp user32.lib gdi32.lib opengl32.lib advapi32.lib
+& cl.exe /nologo /std:c++17 /DIMGUI_DISABLE_OBSOLETE_FUNCTIONS /DIMGUI_DISABLE_FILE_FUNCTIONS /DIMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS /EHsc /MT /utf-8 /Iinclude /Ires /Ideps/imgui /Ideps/glad/target/include "/Fo:$testRoot\smoke.obj" "/Fe:$testRoot\smoke.exe" tools/apology-smoke.cpp user32.lib gdi32.lib opengl32.lib advapi32.lib
 if($LASTEXITCODE){throw 'Smoke compilation failed'}
 $testExe="$testRoot\smoke.exe"
 if ($Extras) {
@@ -18,6 +23,7 @@ if ($Extras) {
     $testExe=Join-Path $renderer 'HD-Player.exe'
 }
 foreach($api in 'opengl','vulkan'){
+ if ($Motion -and $api -ne 'vulkan') { continue }
  $stage=Join-Path $testRoot $api
  New-Item -ItemType Directory -Path $stage | Out-Null
  Copy-Item -LiteralPath .build/ReShade64.dll -Destination $stage
@@ -41,20 +47,31 @@ TutorialProgress=4
  'Techniques=ApologySmoke@Smoke.fx' | Set-Content "$stage\Smoke.ini" -Encoding ascii
  'Techniques=ApologySmoke@Smoke.fx' | Set-Content "$stage\Imported.ini" -Encoding ascii
  'Techniques=IncomingEffect@MissingShader.fx' | Set-Content "$stage\NeedsPack.ini" -Encoding ascii
- @'
+ if ($Empty) { 'Techniques=' | Set-Content "$stage\Smoke.ini" -Encoding ascii }
+ $pixelShader = if ($Motion) {
+@"
+uniform uint frame < source = "framecount"; >;
+float4 PS(float4 pos : SV_Position) : SV_Target
+{
+    float v = (pos.x >= 180 && pos.x < BUFFER_WIDTH / 2 + (frame % 2)) ? 1.0 : 0.0;
+    // Moving stripes over most of the frame, plus two isolated reference edges.
+    if (abs(pos.x - BUFFER_WIDTH / 2) > 32 && abs(pos.x - 180) > 32)
+        v = ((uint(pos.x) + frame * 2) % 8) < 4 ? 1.0 : 0.0;
+    return float4(v,v,v,1.0);
+}
+"@
+ } else { 'float4 PS() : SV_Target { return float4(0.2, 0.4, 0.6, 1.0); }' }
+ @"
 float4 VS(uint id : SV_VertexID) : SV_Position
 {
     return float4(id == 1 ? 3.0 : -1.0, id == 2 ? 3.0 : -1.0, 0.0, 1.0);
 }
-float4 PS() : SV_Target
-{
-    return float4(0.2, 0.4, 0.6, 1.0);
-}
+$pixelShader
 technique ApologySmoke
 {
     pass { VertexShader = VS; PixelShader = PS; }
 }
-'@ | Set-Content "$stage\Smoke.fx" -Encoding ascii
+"@ | Set-Content "$stage\Smoke.fx" -Encoding ascii
  $manifest="$stage\apology-smoke.json"
  $registration='HKLM:\SOFTWARE\Khronos\Vulkan\ExplicitLayers'
  $created=$false
@@ -69,14 +86,17 @@ technique ApologySmoke
      New-ItemProperty -LiteralPath $registration -Name $manifest -Value 0 -PropertyType DWord | Out-Null
      $registered=$true
    }
-   $mode = if ($Extras) { '' } else { 'stock' }
-   $test=Start-Process -FilePath $testExe -ArgumentList ('"{0}" "{1}" {2}' -f "$stage\ReShade64.dll",$api,$mode) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
+   $mode = if ($Motion) { 'motion' } elseif ($Empty) { 'empty' } elseif ($Extras) { '' } else { 'stock' }
+   $test=Start-Process -WindowStyle Hidden -FilePath $testExe -ArgumentList ('"{0}" "{1}" {2}' -f "$stage\ReShade64.dll",$api,$mode) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
    if(!$test.WaitForExit(22000)){
      Stop-Process -Id $test.Id
      throw "$api smoke timed out. See $stage"
    }
    Get-Content "$stage\stdout.log","$stage\stderr.log"
    if($test.ExitCode){throw "$api smoke exited with $($test.ExitCode). See $stage"}
+   if ($Empty -and (Select-String -LiteralPath "$stage\ReShade.log" -Pattern "compiled .*Smoke\.fx" -Quiet)) {
+     throw "$api compiled an inactive shader with an empty preset"
+   }
    if (!$Extras) { continue }
    foreach ($file in 'Imported.ini','NeedsPack.ini') {
      if ((Get-FileHash -LiteralPath "$stage\$file").Hash -ne (Get-FileHash -LiteralPath "$stage\Apology-Presets\$file").Hash) {
@@ -86,7 +106,7 @@ technique ApologySmoke
    if (!(Select-String -LiteralPath "$stage\ReShade.ini" -Pattern '^KeyOverlay=121,0,0,0$' -Quiet)) {
      throw "$api did not persist F10. See $stage"
    }
-   $restarted=Start-Process -FilePath $testExe -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
+   $restarted=Start-Process -WindowStyle Hidden -FilePath $testExe -ArgumentList ('"{0}" "{1}" restart' -f "$stage\ReShade64.dll",$api) -PassThru -RedirectStandardOutput "$stage\restart.log" -RedirectStandardError "$stage\restart-error.log"
    if(!$restarted.WaitForExit(22000)){
      Stop-Process -Id $restarted.Id
      throw "$api restart smoke timed out. See $stage"

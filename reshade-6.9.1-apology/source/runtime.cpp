@@ -4,6 +4,7 @@
  */
 
 #include "runtime.hpp"
+#include "apology_rights.hpp"
 #include "runtime_effect.hpp"
 #include "effect_parser.hpp"
 #include "effect_codegen.hpp"
@@ -33,6 +34,7 @@
 #include <stb_image_write.h>
 #include <stb_image_write_hdr_png.h>
 #include <stb_image_resize2.h>
+#include "vulkan/apology_motion_blur.hpp"
 
 std::string expand_macro_string(const std::string &input, std::vector<std::pair<std::string_view, std::string>> macros = {})
 {
@@ -648,6 +650,16 @@ void reshade::runtime::destroy_effect_permutations()
 	_effect_permutations.clear();
 }
 
+bool reshade::runtime::needs_generic_depth() const
+{
+#ifdef _WIN32
+	static const bool client = apology_rights::is_client_renderer(g_target_executable_path);
+	if (client && _device->get_api() == api::device_api::vulkan)
+		return std::any_of(_textures.begin(), _textures.end(), [](const texture &tex) { return tex.semantic == "DEPTH"; });
+#endif
+	return true;
+}
+
 bool reshade::runtime::suspend_vulkan_swapchain()
 {
 	assert(_device->get_api() == api::device_api::vulkan);
@@ -656,6 +668,7 @@ bool reshade::runtime::suspend_vulkan_swapchain()
 		return false;
 
 	_graphics_queue->wait_idle();
+	if (_motion_blur) _motion_blur->release_images();
 	for (const api::resource_view view : _back_buffer_targets)
 		_device->destroy_resource_view(view);
 	_back_buffer_targets.clear();
@@ -686,7 +699,12 @@ bool reshade::runtime::resume_vulkan_swapchain()
 	_height = desc.texture.height;
 	_vulkan_effect_size_changed = _effect_permutations.front().width != _width || _effect_permutations.front().height != _height;
 	if (_vulkan_effect_size_changed)
-		_vulkan_effect_size_ready_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+	{
+		// Debounce intermediate sizes only. A known extent needs no shader compilation.
+		const bool cached = std::any_of(_vulkan_effect_variants.begin(), _vulkan_effect_variants.end(),
+			[this](const auto &variant) { return variant->width == _width && variant->height == _height; });
+		_vulkan_effect_size_ready_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(cached ? 0 : 200);
+	}
 	_vulkan_swapchain_suspended = false;
 
 	log::message(log::level::info, "Resumed Vulkan effect runtime %p (%ux%u%s).", this, _width, _height,
@@ -729,7 +747,7 @@ bool reshade::runtime::update_vulkan_effect_size()
 	if (preset_changed)
 		clear_vulkan_effect_variants();
 
-	bool can_cache = !_effects.empty() && _performance_mode && !_no_effect_cache &&
+	bool can_cache = !_effects.empty() && !_force_load_all_effects && !_no_effect_cache &&
 		!preset_changed && _last_reload_successful && !_is_in_preset_transition &&
 		_effect_permutations.size() == 1 &&
 		std::none_of(_techniques.cbegin(), _techniques.cend(), [](const technique &tech) {
@@ -839,8 +857,10 @@ bool reshade::runtime::update_vulkan_effect_size()
 	else
 	{
 		log::message(log::level::info, "Preparing new Vulkan effect variant %ux%u.", _width, _height);
+		// "Force load all" is a one-time editor action, not a resize policy.
+		_force_load_all_effects = false;
 		if (load_on_resize)
-			load_effects(_force_load_all_effects);
+			load_effects(false);
 	}
 
 	// Let the normal per-frame update finish loading and initializing effects while the game presents.
@@ -863,6 +883,7 @@ void reshade::runtime::on_reset()
 	// Already performs a wait for idle, so no need to do it again before destroying resources below
 	destroy_effects();
 	clear_vulkan_effect_variants();
+	_motion_blur.reset();
 	_vulkan_swapchain_suspended = false;
 	_vulkan_effect_size_changed = false;
 
@@ -969,6 +990,23 @@ void reshade::runtime::on_present()
 			cmd_list->barrier(back_buffer_resource, api::resource_usage::present, api::resource_usage::render_target);
 			runtime::render_effects(cmd_list, _back_buffer_targets[back_buffer_index], _back_buffer_targets[back_buffer_index + 1]);
 			cmd_list->barrier(back_buffer_resource, api::resource_usage::render_target, api::resource_usage::present);
+		}
+	}
+
+	// Independent of the active preset, before ReShade draws its overlay.
+	if (_device->get_api() == api::device_api::vulkan && !_is_vr && _back_buffer_resolved == 0)
+	{
+		static const bool client = apology_rights::is_client_renderer(g_target_executable_path);
+		if (client && apology_rights::allows(::apology::licensing::Feature::performance) && get_hwnd())
+		{
+			if (!_motion_blur) _motion_blur = std::make_unique<motion_blur>(_device);
+			const int level = _motion_blur->session.level();
+			bool paused = level && GetAncestor(static_cast<HWND>(get_hwnd()), GA_ROOT) != GetForegroundWindow();
+#if RESHADE_GUI
+			paused |= _show_overlay;
+#endif
+			_motion_blur->render(cmd_list, back_buffer_resource, _back_buffer_targets[back_buffer_index],
+				api::format_to_default_typed(_back_buffer_format, 0), _width, _height, level, paused);
 		}
 	}
 
@@ -1731,7 +1769,7 @@ bool reshade::runtime::switch_to_next_preset(std::filesystem::path filter_path, 
 	return true;
 }
 
-bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load, bool preprocess_required)
+bool reshade::runtime::load_effect(const std::filesystem::path &source_file, const ini_file &preset, size_t effect_index, size_t permutation_index, bool preprocess_required)
 {
 	const std::chrono::high_resolution_clock::time_point time_load_started = std::chrono::high_resolution_clock::now();
 
@@ -1844,26 +1882,6 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 
 		// Allocate the default permutation
 		effect.permutations.resize(1);
-	}
-
-	if (_effect_load_skipping && !force_load)
-	{
-		if (std::vector<std::string> techniques;
-			preset.get({}, "Techniques", techniques) && !techniques.empty())
-		{
-			effect.skipped = std::find_if(techniques.cbegin(), techniques.cend(),
-				[&effect_name](const std::string &technique) {
-					const size_t at_pos = technique.find('@') + 1;
-					return at_pos == 0 || technique.find(effect_name, at_pos) == at_pos;
-				}) == techniques.cend();
-
-			if (effect.skipped)
-			{
-				if (_reload_remaining_effects != std::numeric_limits<size_t>::max())
-					_reload_remaining_effects--;
-				return false;
-			}
-		}
 	}
 
 	assert(permutation_index < effect.permutations.size());
@@ -2193,7 +2211,7 @@ bool reshade::runtime::load_effect(const std::filesystem::path &source_file, con
 		{
 			assert(!preprocess_required);
 
-			return load_effect(source_file, preset, effect_index, permutation_index, force_load, true);
+			return load_effect(source_file, preset, effect_index, permutation_index, true);
 		}
 
 		permutation.generated_code = codegen->finalize_code();
@@ -3665,11 +3683,35 @@ void reshade::runtime::load_effects(bool force_load_all)
 	// Allocate space for effects which are placed in this array during the 'load_effect' call
 	const size_t offset = _effects.size();
 	_effects.resize(offset + effect_files.size());
-	_reload_remaining_effects = effect_files.size();
+	// Filter before hashing sources and walking include directories. Preserve
+	// skipped entries for the editor and for switching presets. Legacy technique
+	// names without a file suffix require discovery across the whole library.
+	std::vector<std::string> techniques;
+	const bool filter = _effect_load_skipping && !force_load_all;
+	if (filter)
+		preset.get({}, "Techniques", techniques);
+	auto pending = std::make_shared<std::vector<size_t>>();
+	for (size_t i = 0; i < effect_files.size(); ++i)
+	{
+		effect &fx = _effects[offset + i];
+		fx.source_file = effect_files[i];
+		const std::string name = fx.source_file.filename().u8string();
+		fx.skipped = filter && fx.source_file.extension() != L".addonfx" &&
+			std::none_of(techniques.begin(), techniques.end(), [&name](const std::string &technique) {
+				if (technique.empty()) return false;
+				const size_t at = technique.find('@');
+				return at == std::string::npos || technique.compare(at + 1, std::string::npos, name) == 0;
+			});
+		if (fx.skipped)
+			fx.permutations.resize(1);
+		else
+			pending->push_back(offset + i);
+	}
+	_reload_remaining_effects = pending->size();
 
 	// Now that we have a list of files, load them in parallel
 	// Split workload into batches instead of launching a thread for every file to avoid launch overhead and stutters due to too many threads being in flight
-	size_t num_splits = std::min(effect_files.size(), static_cast<size_t>(std::max(std::thread::hardware_concurrency(), 2u) - 1));
+	size_t num_splits = std::min(pending->size(), static_cast<size_t>(std::max(std::thread::hardware_concurrency(), 2u) - 1));
 #ifndef _WIN64
 	// Limit number of threads in 32-bit due to the limited about of address space being available there and compilation being memory hungry
 	num_splits = std::min(num_splits, static_cast<size_t>(4));
@@ -3677,11 +3719,13 @@ void reshade::runtime::load_effects(bool force_load_all)
 
 	// Keep track of the spawned threads, so the runtime cannot be destroyed while they are still running
 	for (size_t n = 0; n < num_splits; ++n)
-		_worker_threads.emplace_back([this, effect_files, offset, num_splits, n, &preset, force_load_all]() {
-			// Abort loading when initialization state changes (indicating that 'on_reset' was called in the meantime)
-			for (size_t i = 0; i < effect_files.size() && _is_initialized; ++i)
-				if (i * num_splits / effect_files.size() == n)
-					load_effect(effect_files[i], preset, offset + i, 0, force_load_all || effect_files[i].extension() == L".addonfx");
+		_worker_threads.emplace_back([this, pending, num_splits, n, &preset]() {
+			for (size_t i = n; i < pending->size() && _is_initialized; i += num_splits)
+			{
+				const size_t index = (*pending)[i];
+				const auto file = _effects[index].source_file;
+				load_effect(file, preset, index, 0);
+			}
 		});
 }
 bool reshade::runtime::reload_effect(size_t effect_index)
@@ -3707,7 +3751,7 @@ bool reshade::runtime::reload_effect(size_t effect_index)
 	// Make sure 'is_loading' is true while loading the effect
 	_reload_remaining_effects = 1;
 
-	return load_effect(source_file, ini_file::load_cache(_current_preset_path), effect_index, 0, true, true);
+	return load_effect(source_file, ini_file::load_cache(_current_preset_path), effect_index, 0, true);
 }
 void reshade::runtime::reload_effects(bool force_load_all)
 {
@@ -3936,7 +3980,7 @@ void reshade::runtime::update_effects()
 				_reload_remaining_effects += 1;
 
 				_worker_threads.emplace_back([this, effect_index, permutation_index]() {
-						load_effect(_effects[effect_index].source_file, ini_file::load_cache(_current_preset_path), effect_index, permutation_index, true);
+						load_effect(_effects[effect_index].source_file, ini_file::load_cache(_current_preset_path), effect_index, permutation_index);
 					});
 			}
 
@@ -4910,6 +4954,11 @@ void reshade::runtime::set_uniform_value_data(uniform &variable, const uint8_t *
 
 	size = std::min(size, static_cast<size_t>(variable.size));
 	assert(data != nullptr && (size % 4) == 0);
+
+	// Mutable uniforms (including API writes) can diverge from a cached
+	// preset without modifying the INI. Never revive those stale variants.
+	if (!is_loading() && variable.special == special_uniform::none && !_vulkan_effect_variants.empty())
+		_vulkan_variant_dirty = true;
 
 	std::vector<uint8_t> &data_storage = _effects[variable.effect_index].uniform_data_storage;
 	assert(variable.offset + size <= data_storage.size());

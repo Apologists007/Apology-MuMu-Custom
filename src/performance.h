@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColorDialog>
+#include <QAbstractItemView>
 #include <QFontMetrics>
 #include <QGridLayout>
 #include <QMutex>
@@ -8,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include "performance_metrics.h"
+#include "../reshade-6.9.1-apology/source/vulkan/apology_motion_control.hpp"
 #include "performance_cpu_sensors.h"
 #include "performance_benchmark.h"
 #include "performance_history_ui.h"
@@ -358,6 +360,37 @@ public:
         pane->setObjectName("QuickPerformance");
         auto *column=new QVBoxLayout(pane);
         column->setContentsMargins(12,10,12,8);
+
+        auto *motionRow=new QHBoxLayout;
+        auto *motionLabel=new QLabel(QStringLiteral("Motion Blur · Vulkan"),pane);
+        auto *motion=new QComboBox(pane);
+        motion->setObjectName("PerformanceMotionBlur");
+        motion->addItems({QStringLiteral("Выкл."),QStringLiteral("Слабое"),
+                          QStringLiteral("Среднее"),QStringLiteral("Сильное")});
+        motionLabel->setBuddy(motion);
+        motionRow->addWidget(motionLabel);
+        motionRow->addWidget(motion,1);
+        column->addLayout(motionRow);
+        const auto refreshMotion=[this,motion] {
+            if (motion->view()->isVisible()) return;
+            apology_motion::control session(licensed ? findCanvas(window).pid : 0);
+            const QSignalBlocker block(motion);
+            motion->setEnabled(session.valid() && !session.failed());
+            motion->setCurrentIndex(session.level());
+            motion->setToolTip(!session.valid() ? QStringLiteral("Запустите игру с рендерером Vulkan.") :
+                session.failed() ? QStringLiteral("Эффект недоступен в текущем режиме вывода.") :
+                QStringLiteral("Размытие движения до перезапуска игры. Генерация кадров не требуется."));
+        };
+        connect(motion,&QComboBox::currentIndexChanged,motion,[this](int level) {
+            apology_motion::control session(licensed ? findCanvas(window).pid : 0);
+            session.set_level(level);
+        });
+        auto *motionStatus=new QTimer(motion);
+        connect(motionStatus,&QTimer::timeout,motion,[motion,refreshMotion] {
+            if (motion->isVisible()) refreshMotion();
+        });
+        motionStatus->start(750);
+        refreshMotion();
 
         auto *tabs=new QTabWidget(pane);
         column->addWidget(tabs,1);

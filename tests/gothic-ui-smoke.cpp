@@ -163,6 +163,46 @@ int main(int argc, char **argv) {
     phrases->click();
     phrases->click();
     if (phrasesOpened != 1 || crosshairOpened != 4) return 14;
+    {
+        ApologyAppearance appearance(nullptr);
+        QWidget page;
+        page.setObjectName("AboutPage");
+        QScrollArea area(&page);
+        area.setWidgetResizable(true);
+        area.resize(430,210);
+        auto *content = new QWidget;
+        content->setObjectName("settingsContent");
+        auto *body = new QVBoxLayout(content);
+        auto *nested = new QHBoxLayout;
+        auto *brand = new QLabel("XANTARES",content);
+        brand->setObjectName("AboutAnimatedBrand");
+        nested->addWidget(brand);
+        body->addLayout(nested);
+        body->addSpacing(600);
+        area.setWidget(content);
+        page.show();
+        appearance.addSettings(&page);
+        app.processEvents();
+        auto *bar = area.verticalScrollBar();
+        app.processEvents();
+        if (!bar->maximum()) return 30;
+        if (brand->isVisible()) return 33;
+        if (content->layout()->count()!=1 || body->count()!=2 || !body->parentWidget()->isHidden()) return 34;
+        bar->setValue(bar->maximum());
+        auto *late = new QLabel("XANTARES",content);
+        late->show();
+        QEvent shown(QEvent::Show);
+        appearance.handle(late,&shown);
+        if (late->isVisible()) return 31;
+        page.hide();
+        brand->show();
+        page.show();
+        appearance.addSettings(&page);
+        app.processEvents();
+        auto *panel = content->findChild<QWidget *>("ApologyAppearance");
+        if (!panel || !panel->isVisible() || brand->isVisible() ||
+            content->findChildren<QWidget *>("ApologyAppearance").size()!=1) return 32;
+    }
     std::puts("Gothic UI: themes, keyboard, pointer, lazy F6 pages and compact scrolling OK.");
     return 0;
 }

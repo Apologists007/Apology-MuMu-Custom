@@ -22,6 +22,7 @@
 
 namespace reshade
 {
+	struct motion_blur;
 	struct effect;
 	struct uniform;
 	struct texture;
@@ -42,6 +43,7 @@ namespace reshade
 #if APOLOGY_FRAME_GENERATION && RESHADE_GUI
 		bool overlay_visible() const { return _show_overlay; }
 #endif
+		bool needs_generic_depth() const;
 		bool suspend_vulkan_swapchain();
 		bool resume_vulkan_swapchain();
 
@@ -217,7 +219,7 @@ namespace reshade
 
 		bool switch_to_next_preset(std::filesystem::path filter_path, bool reversed = false);
 
-		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool force_load = false, bool preprocess_required = false);
+		bool load_effect(const std::filesystem::path &source_file, const class ini_file &preset, size_t effect_index, size_t permutation_index, bool preprocess_required = false);
 		bool create_effect(size_t effect_index, size_t permutation_index);
 		void destroy_effect(size_t effect_index, bool unload = true);
 
@@ -372,6 +374,7 @@ namespace reshade
 		std::vector<effect_permutation> _effect_permutations;
 		std::vector<std::unique_ptr<vulkan_effect_variant>> _vulkan_effect_variants;
 		std::unique_ptr<ini_file> _vulkan_variant_preset;
+		std::unique_ptr<motion_blur> _motion_blur;
 		bool _vulkan_swapchain_suspended = false;
 		bool _vulkan_effect_size_changed = false;
 		std::chrono::steady_clock::time_point _vulkan_effect_size_ready_at;

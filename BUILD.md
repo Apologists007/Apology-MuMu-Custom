@@ -75,3 +75,21 @@ LLVM IR. Аннотации ограничены разбором подписа
 - `./reshade-6.9.1-apology/tools/test-apology.ps1 -Extras` проверяет собственные функции ReShade в процессе с путём тестового XANTARES. Нужна действующая staging-лицензия с `win.reshade_extras` у текущего пользователя.
 - Исходники целевых проверок плагина в `tests/`. Сначала соберите плагин для генерации moc. [Инструкция запуска](tests/README.md).
 - Живую запись и тесты совместимости запускайте на выделенном экземпляре XANTARES. `benchmark-capture.ps1` требует PresentMon, отдельные EXE для сравнения, активный игровой сеанс и NVIDIA для проверки NVENC.
+
+### Проверки Vulkan Motion Blur и пустого пресета
+
+Из корня проекта после сборки ReShade выполните в отдельном тестовом окружении с правами для временной регистрации слоя Vulkan
+
+```powershell
+.\reshade-6.9.1-apology\tools\test-apology.ps1 -Empty
+.\reshade-6.9.1-apology\tools\test-apology.ps1 -Motion
+```
+
+Первый сценарий проверяет пропуск выключенных эффектов в OpenGL и Vulkan. Второй запускает отдельное тестовое приложение с синтетическими кадрами Vulkan, читает пиксели и при поддержке временных меток сообщает длительность прохода на GPU. В реальном рендерере чтения пикселей для размытия нет.
+
+SPIR-V хранится рядом с исходниками, как у остальных Vulkan-шейдеров. Для обновления после изменения GLSL выполните в reshade-6.9.1-apology/res/shaders и пересоберите ресурс DLL
+
+```powershell
+glslc.exe -O motion.vert -o motion.vert.spv
+glslc.exe -O motion.frag -o motion.frag.spv
+```

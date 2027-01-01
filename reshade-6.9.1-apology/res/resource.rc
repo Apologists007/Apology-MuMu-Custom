@@ -66,6 +66,9 @@ MAIN_ICON               ICON                    "main_icon.ico"
 #if !defined(RESHADE_FXC)
 IDB_MAIN_ICON           RCDATA                  "main_icon_small.png"
 
+IDR_MOTION_VS           RCDATA                  "shaders\\motion.vert.spv"
+IDR_MOTION_PS           RCDATA                  "shaders\\motion.frag.spv"
+
 IDR_COPY_PS             RCDATA                  "shaders\\copy_ps.cso"
 
 IDR_FULLSCREEN_VS       RCDATA                  "shaders\\fullscreen_vs.cso"

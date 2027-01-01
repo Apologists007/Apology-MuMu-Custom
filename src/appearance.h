@@ -70,6 +70,14 @@ public:
         const auto &id = widget->objectName();
         const auto *className = widget->metaObject()->className();
         const bool bootView = qstrcmp(className,"bs::ui::BootView") == 0;
+        // AboutPage may re-show stock children after a tab change or a delayed update.
+        if (type == QEvent::Show && widget->parentWidget() &&
+            widget->parentWidget()->objectName() == "settingsContent" &&
+            widget->parentWidget()->property("apologyAppearanceOnly").toBool() &&
+            id != "ApologyAppearance" && !widget->isWindow()) {
+            widget->hide();
+            return true;
+        }
         if (type == QEvent::ActionAdded || type == QEvent::ActionChanged) {
             rebrandAction(static_cast<QActionEvent *>(event)->action());
         }
@@ -685,8 +693,23 @@ private:
 public:
     void addSettings(QWidget *page) {
         auto *content = page->findChild<QWidget *>("settingsContent");
-        if (!content || !content->layout() || content->findChild<QWidget *>("ApologyAppearance")) return;
-        auto *base = content->layout();
+        if (!content || !content->layout()) return;
+        // Keep host-owned objects alive, including children of nested layouts and
+        // custom-painted logos. Only the replacement panel participates in scrolling.
+        content->setProperty("apologyAppearanceOnly", true);
+        auto *existing = content->findChild<QWidget *>("ApologyAppearance", Qt::FindDirectChildrenOnly);
+        for (auto *child : content->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            if (child != existing && !child->isWindow()) child->hide();
+        if (existing) return;
+        // Transfer the original layout intact so host callbacks retain valid
+        // pointers and even fixed spacers cannot extend the scroll range.
+        auto *stock = new QWidget(content);
+        stock->setObjectName("ApologyHiddenAbout");
+        stock->hide();
+        stock->setLayout(content->layout());
+        auto *base = new QVBoxLayout(content);
+        base->setContentsMargins(stock->layout()->contentsMargins());
+        content->setMinimumHeight(0);
         auto *panel = new QWidget(content);
         panel->setObjectName("ApologyAppearance");
         auto *layout = new QVBoxLayout(panel);
@@ -811,10 +834,7 @@ public:
         });
         layout->addLayout(form);
         layout->addStretch();
-        if (auto *box = qobject_cast<QBoxLayout *>(base))
-            box->insertWidget(0,panel);
-        else
-            base->addWidget(panel);
+        base->addWidget(panel);
         connect(themes,&QComboBox::currentIndexChanged,panel,[this,colors](int index) {
             theme = index;
             colors->setVisible(theme == 4);

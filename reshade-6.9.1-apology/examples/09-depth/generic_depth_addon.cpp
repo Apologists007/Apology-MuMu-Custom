@@ -5,6 +5,9 @@
 
 #include <imgui.h>
 #include <reshade.hpp>
+#ifdef BUILTIN_ADDON
+#include "../../source/runtime.hpp"
+#endif
 #include <mutex>
 #include <shared_mutex>
 #include <vector>
@@ -968,6 +971,13 @@ static void on_begin_render_effects(effect_runtime *runtime, command_list *cmd_l
 		return;
 
 	auto &data = *runtime->get_private_data<generic_depth_data>();
+
+#ifdef BUILTIN_ADDON
+	// Color-only Apology presets need neither depth backups nor a teardown wait.
+	if (data.selected_depth_stencil == 0 && data.override_depth_stencil == 0 &&
+		!static_cast<reshade::runtime *>(runtime)->needs_generic_depth())
+		return;
+#endif
 
 	resource selected_depth_stencil = { 0 };
 	const depth_stencil_resource *selected_depth_stencil_info = nullptr;

@@ -80,6 +80,19 @@ int main(int argc,char **argv) {
     int stockCalls=0;
     auto *pane=controller.createPane(&host,[](bool) {},[](const QKeySequence &) {return QString();},
         [] {},[&] {++stockCalls;return QStringLiteral("test");});
+    auto *motion=pane->findChild<QComboBox *>("PerformanceMotionBlur");
+    if (!motion || motion->isEnabled() || motion->currentIndex()!=0 || motion->count()!=4) return 27;
+    {
+        apology_motion::control renderer(GetCurrentProcessId(),true);
+        apology_motion::control menu(GetCurrentProcessId());
+        if (!renderer.valid() || !menu.valid() || renderer.level()!=0) return 28;
+        for (int level : {1,2,3,0,99}) {
+            menu.set_level(level);
+            if (renderer.level()!=(level>3 ? 0 : level)) return 29;
+        }
+        renderer.set_failed(true);
+        if (!menu.failed()) return 30;
+    }
     auto *performanceTabs=pane->findChild<QTabWidget *>();
     if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
     auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
