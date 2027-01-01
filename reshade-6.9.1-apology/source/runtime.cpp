@@ -1286,6 +1286,12 @@ void reshade::runtime::load_config()
 	config_get("GENERAL", "NoReloadOnInit", _no_reload_on_init);
 
 	config_get("GENERAL", "EffectSearchPaths", _effect_search_paths);
+	// Signed Apology effects are available with both legacy and current user configurations.
+	const std::filesystem::path bundled_effects = L"ApologyDefaults/SandstoneShaders";
+	std::error_code bundled_effects_error;
+	if (std::filesystem::is_directory(g_reshade_base_path / bundled_effects, bundled_effects_error) &&
+		std::find(_effect_search_paths.begin(), _effect_search_paths.end(), bundled_effects) == _effect_search_paths.end())
+		_effect_search_paths.push_back(bundled_effects);
 	config_get("GENERAL", "PerformanceMode", _performance_mode);
 	config_get("GENERAL", "PreprocessorDefinitions", _global_preprocessor_definitions);
 	config_get("GENERAL", "SkipLoadingDisabledEffects", _effect_load_skipping);
