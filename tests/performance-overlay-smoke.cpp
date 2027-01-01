@@ -119,7 +119,8 @@ int main(int argc,char **argv) {
         if (!menu.failed()) return 30;
     }
     auto *performanceTabs=pane->findChild<QTabWidget *>();
-    if (!performanceTabs || performanceTabs->count()!=4 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    if (!performanceTabs || performanceTabs->count()!=5 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    performanceTabs->setCurrentIndex(1);
     auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
     auto *fgMode=fg?fg->findChild<QComboBox *>("PerformanceFrameGenerationMode"):nullptr;
     if (!fgMode || fgMode->isEnabled() || fgMode->count()!=5 || fgMode->currentData().toInt()!=0 ||
@@ -172,14 +173,14 @@ int main(int argc,char **argv) {
     if (Options::read().enabled || host.findChild<QWidget *>("ApologyPerformanceHud")) return 13;
 
     int tabCreated=0;
-    QuickSettingsPanel quick(&host,[](const SensitivityValues &) {return false;},[] {},[] {},[] {},"F6",{},
+    QuickSettingsPanel quick(&host,[](const SensitivityValues &) {return SensitivityResult::Failed;},[] {},[] {},[] {},"F6",{},
         [&](QWidget *where) {
             ++tabCreated;
             return controller.createPane(where,[](bool) {},[](const QKeySequence &) {return QString();},
                 [] {},[] {return QString();});
         });
     auto *tabs=quick.findChild<QTabWidget *>("QuickSettingsTabs");
-    if (!tabs || tabs->count()!=3 || tabs->tabText(2)!="Performance" || tabCreated) return 15;
+    if (!tabs || tabs->count()!=3 || tabs->tabText(2)!=QStringLiteral("Графика и FPS") || tabCreated) return 15;
     tabs->setCurrentIndex(2);
     tabs->setCurrentIndex(0);
     tabs->setCurrentIndex(2);
@@ -189,6 +190,9 @@ int main(int argc,char **argv) {
     quick.show();
     app.processEvents();
     auto *scroll=quick.findChild<QScrollArea *>("QuickPerformanceScroll");
+    if (!scroll || !scroll->widget()) return 40;
+    scroll->widget()->findChild<QTabWidget *>()->setCurrentIndex(1);
+    app.processEvents();
     if (scroll && scroll->widget()) QTextStream(stderr)<<"Performance scroll "<<scroll->width()<<"x"<<scroll->height()
         <<" content "<<scroll->widget()->width()<<"x"<<scroll->widget()->height()
         <<" max "<<scroll->horizontalScrollBar()->maximum()<<"/"<<scroll->verticalScrollBar()->maximum()<<Qt::endl;
@@ -200,8 +204,11 @@ int main(int argc,char **argv) {
     if (scroll->verticalScrollBar()->value()!=0) return 38;
     quick.resize(580,300);
     app.processEvents();
-    scroll->ensureWidgetVisible(scroll->findChild<QPushButton *>("PerformanceSave"));
-    if (!scroll->verticalScrollBar()->value()) return 39;
+    app.processEvents();
+    auto *saveButton=scroll->findChild<QPushButton *>("PerformanceSave");
+    scroll->ensureWidgetVisible(saveButton);
+    if (!saveButton->isVisible() || !scroll->viewport()->rect().contains(
+            QRect(saveButton->mapTo(scroll->viewport(),QPoint()),saveButton->size()))) return 39;
     quick.hide();
 
     Options live;

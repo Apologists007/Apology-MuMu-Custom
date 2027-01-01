@@ -3,6 +3,8 @@
 #include "defaults_path.h"
 
 #include <QAbstractNativeEventFilter>
+#include <QButtonGroup>
+#include <QResizeEvent>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -78,8 +80,8 @@ protected:
 
 class QuickSettingsPanel final : public QWidget {
 public:
-    using ApplySensitivity = std::function<bool(const SensitivityValues &)>;
-    static QSize fittedSize(QSize available) { return available.boundedTo(QSize(760,520)); }
+    using ApplySensitivity = std::function<SensitivityResult(const SensitivityValues &)>;
+    static QSize fittedSize(QSize available) { return available.boundedTo(QSize(920,560)); }
     QuickSettingsPanel(QWidget *parent, ApplySensitivity apply, std::function<void()> close,
                        std::function<void()> editBind, std::function<void()> openCrosshair,
                        const QString &shortcut, std::function<QWidget *(QWidget *)> phrasePane={},
@@ -117,12 +119,8 @@ public:
         title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         title->setWordWrap(true);
         header->addWidget(title,1);
-        auto *phrasesButton=new QPushButton(QStringLiteral("Спаммер"),this);
-        phrasesButton->setObjectName("QuickShowPhrases");
-        phrasesButton->setAutoDefault(false);
-        phrasesButton->setCheckable(true);
-        phrasesButton->setVisible(bool(phrasePane));
-        header->addWidget(phrasesButton);
+        auto *bindLabel=new QLabel(QStringLiteral("Клавиша меню"),this);
+        header->addWidget(bindLabel);
         bind = new QPushButton(shortcut,this);
         bind->setMinimumWidth(44);
         bind->setToolTip(QStringLiteral("Изменить бинд меню"));
@@ -140,20 +138,25 @@ public:
         connect(exit,&QPushButton::clicked,this,std::move(close));
         connect(bind,&QPushButton::clicked,this,std::move(editBind));
 
-        auto *pages=new QStackedWidget(this);
-        layout->addWidget(pages,1);
-        tabs = new QTabWidget(pages);
+        auto *body=new QHBoxLayout;
+        layout->addLayout(body,1);
+        navigation=new QWidget(this);
+        auto *links=new QVBoxLayout(navigation);
+        links->setContentsMargins(0,4,6,0);
+        links->setSpacing(7);
+        body->addWidget(navigation);
+        tabs = new QTabWidget(this);
         tabs->setObjectName("QuickSettingsTabs");
-        tabs->setUsesScrollButtons(true);
-        tabs->tabBar()->setExpanding(false);
-        pages->addWidget(tabs);
-        if (phrasePane) connect(phrasesButton,&QPushButton::toggled,pages,
-            [this,pages,title,makePane=std::move(phrasePane)](bool checked) {
-                if (checked && pages->count()==1) pages->addWidget(makePane(pages));
-                pages->setCurrentIndex(checked ? 1 : 0);
-                title->setText(checked ? QStringLiteral("Спаммер") : QStringLiteral("Быстрые настройки"));
-                setWindowTitle(checked ? QStringLiteral("Спаммер") : QStringLiteral("Быстрые настройки · Apology"));
-            });
+        tabs->tabBar()->hide();
+        body->addWidget(tabs,1);
+        compact=new QComboBox(this);
+        compact->setObjectName("QuickSection");
+        compact->setAccessibleName(QStringLiteral("Раздел настроек"));
+        header->insertWidget(1,compact,1);
+        compact->hide();
+        titleLabel=title;
+        shortcutLabel=bindLabel;
+
         auto *senseScroll=new QScrollArea(tabs);
         senseScroll->setObjectName("QuickSensitivityScroll");
         senseScroll->setWidgetResizable(true);
@@ -166,21 +169,39 @@ public:
         auto *senseLayout = new QVBoxLayout(sense);
         senseLayout->setContentsMargins(12,14,12,8);
         senseLayout->setSpacing(9);
-        const auto current = readNativeSensitivity();
-        sensitivityReady=current.valid();
-        baseline = settings.value("standoff2/standardAxes",QPointF(current.x,current.y)).toPointF();
+        const auto current=readNativeSensitivity();
+        sensitivityReady=response && bool(applySensitivity);
+        if (response) response->snapshotSensitivity();
+        const auto original=response ? response->originalSensitivity() : SensitivityValues{};
+        const auto fallback=original.valid() ? original : SensitivityValues{1,1,1};
+        const SensitivityValues initial{
+            SensitivityValues{current.sensitivity,1,1}.valid() ? current.sensitivity : fallback.sensitivity,
+            SensitivityValues{1,current.x,1}.valid() ? current.x : fallback.x,
+            SensitivityValues{1,1,current.y}.valid() ? current.y : fallback.y};
+        baseline=settings.value("standoff2/standardAxes").toPointF();
+        if (!SensitivityValues{1,baseline.x(),baseline.y()}.valid()) {
+            baseline={initial.x,initial.y};
+            if (sensitivityReady && current.valid()) settings.setValue("standoff2/standardAxes",baseline);
+        }
+        auto *heading=new QLabel(QStringLiteral("Чувствительность мыши"),sense);
+        heading->setProperty("apologyHeading",true);
+        senseLayout->addWidget(heading);
+        auto *hint=new QLabel(QStringLiteral("Передвинь ползунок или введи число и нажми Enter."),sense);
+        hint->setWordWrap(true);
+        senseLayout->addWidget(hint);
+        senseLayout->addSpacing(6);
         auto *grid = new QGridLayout;
         grid->setHorizontalSpacing(14);
         grid->setVerticalSpacing(14);
-        const QStringList names{QStringLiteral("Общая чувствительность"),"X","Y"};
-        const double values[]{current.sensitivity,current.x,current.y};
-        if (response) response->snapshotSensitivity();
-        const auto original=response ? response->originalSensitivity() : SensitivityValues{};
+        const QStringList names{QStringLiteral("Общая"),QStringLiteral("Горизонталь X"),QStringLiteral("Вертикаль Y")};
+        const double values[]{initial.sensitivity,initial.x,initial.y};
         const double saved[]{original.sensitivity,original.x,original.y};
         for (int i=0;i<3;++i) {
             grid->addWidget(new QLabel(names[i],sense),i,0);
-            auto *slider = new QSlider(Qt::Horizontal,sense);
-            auto *number = new QDoubleSpinBox(sense);
+            auto *slider = new SensitivitySlider(sense);
+            auto *number = new SensitivityField(sense);
+            number->setAccessibleName(names[i]);
+            slider->setAccessibleName(names[i]);
             number->setObjectName(i==0?"QuickSensitivityValue":i==1?"QuickRatioX":"QuickRatioY");
             number->setDecimals(3);
             number->setSingleStep(.001);
@@ -188,13 +209,12 @@ public:
             number->setAlignment(Qt::AlignCenter);
             number->setButtonSymbols(QAbstractSpinBox::NoButtons);
             number->setFixedWidth(94);
+            number->setRange(i==0 ? .01 : .001, i==0 ? 10. : 4.);
+            number->setValue(values[i]);
             const double minimum=i==0 ? .05 : .2;
             const double lower=original.valid() ? qMin(minimum,saved[i]) : minimum;
             const double upper=original.valid() ? qMax(2.0,saved[i]) : 2.0;
-            number->setRange(current.valid()?qMin(lower,values[i]):lower,
-                             current.valid()?qMax(upper,values[i]):upper);
-            number->setValue(current.valid()?values[i]:minimum);
-            slider->setRange(qRound(number->minimum()*1000),qRound(number->maximum()*1000));
+            slider->setRange(qRound(qMin(lower,values[i])*1000),qRound(qMax(upper,values[i])*1000));
             slider->setValue(qRound(number->value()*1000));
             slider->setSingleStep(1);
             slider->setEnabled(sensitivityReady);
@@ -207,16 +227,27 @@ public:
             });
             connect(number,&QDoubleSpinBox::valueChanged,this,[this,slider](double value) {
                 const QSignalBlocker guard(slider);
-                slider->setValue(qRound(value*1000));
+                const int ticks=qRound(value*1000);
+                slider->setRange(qMin(slider->minimum(),ticks),qMax(slider->maximum(),ticks));
+                slider->setValue(ticks);
                 if (!pending.isActive()) pending.start(35);
             });
         }
         grid->setColumnStretch(1,1);
         senseLayout->addLayout(grid);
+        feedback = new QLabel(sense);
+        feedback->setObjectName("QuickSensitivityFeedback");
+        feedback->setWordWrap(true);
+        feedback->setProperty("feedback",true);
+        senseLayout->addWidget(feedback);
+        auto *profiles=new QLabel(QStringLiteral("Пресеты осей X и Y"),sense);
+        profiles->setProperty("apologyHeading",true);
+        senseLayout->addWidget(profiles);
         auto *presets = new QGridLayout;
         for (int i=0;i<4;++i) {
             auto *button = new QPushButton(QString::fromUtf8(sensitivityPresets[i].label),sense);
             button->setObjectName(QStringLiteral("QuickSensitivityPreset%1").arg(i));
+            button->setMinimumHeight(34);
             button->setToolTip(QString::fromUtf8(sensitivityPresets[i].use));
             button->setAutoDefault(false);
             button->setEnabled(sensitivityReady);
@@ -229,26 +260,38 @@ public:
                 flushSensitivity();
             });
         }
-        senseLayout->addSpacing(8);
         senseLayout->addLayout(presets);
-        feedback = new QLabel(sense);
-        feedback->setWordWrap(true);
-        feedback->setProperty("feedback",true);
-        senseLayout->addWidget(feedback);
+        auto *advanced=new QPushButton(QStringLiteral("Дополнительно  ·  Отклик и DPI"),sense);
+        advanced->setCheckable(true);
+        advanced->setMinimumHeight(34);
+        advanced->setObjectName("QuickAdvanced");
+        senseLayout->addSpacing(8);
+        senseLayout->addWidget(advanced);
+        auto *details=new QWidget(sense);
+        auto *detailLayout=new QVBoxLayout(details);
+        detailLayout->setContentsMargins(0,0,0,0);
         if (response) {
-            auto *responsePane=new input_response::Pane(sense,*response,[this,original] {
+            detailLayout->addWidget(new input_response::Pane(details,*response,[this,original] {
                 return restoreOriginalSensitivity(original);
-            });
-            senseLayout->addWidget(responsePane);
+            }));
         }
-        senseLayout->addWidget(new AndroidDensityRow(sense));
+        detailLayout->addWidget(new AndroidDensityRow(details));
+        details->hide();
+        senseLayout->addWidget(details);
+        connect(advanced,&QPushButton::toggled,details,[details,advanced,senseScroll](bool expanded) {
+            details->setVisible(expanded);
+            advanced->setText(expanded ? QStringLiteral("Скрыть отклик и DPI") : QStringLiteral("Дополнительно  ·  Отклик и DPI"));
+            if (expanded) QTimer::singleShot(0,details,[senseScroll,details] {senseScroll->ensureWidgetVisible(details);});
+        });
         senseLayout->addStretch();
-        if (!sensitivityReady) feedback->setText(QStringLiteral("Параметры сенсы недоступны."));
-        lastApplied=current;
+        feedback->setText(!sensitivityReady ? QStringLiteral("Открой Standoff 2, чтобы настроить мышь.") :
+            current.valid() ? QStringLiteral("Изменения сохраняются автоматически.") :
+                              QStringLiteral("Исходные значения не найдены. Измени число для сохранения."));
+        lastApplied=initial;
         pending.setSingleShot(true);
         connect(&pending,&QTimer::timeout,this,[this] { flushSensitivity(); });
         senseScroll->setWidget(sense);
-        tabs->addTab(senseScroll,"Sensitivity");
+        tabs->addTab(senseScroll,QStringLiteral("Чувствительность"));
 
         crosshair = new QWidget(tabs);
         crosshair->setObjectName("QuickCrosshair");
@@ -259,14 +302,24 @@ public:
         notice->setWordWrap(true);
         notice->setAlignment(Qt::AlignCenter);
         crossLayout->addWidget(notice,1);
-        tabs->addTab(crosshair,"Crosshair");
+        tabs->addTab(crosshair,QStringLiteral("Прицел"));
+        if (phrasePane) {
+            auto *slot=new QWidget(tabs);
+            auto *contents=new QVBoxLayout(slot);
+            contents->setContentsMargins(0,0,0,0);
+            const int index=tabs->addTab(slot,QStringLiteral("Спаммер"));
+            connect(tabs,&QTabWidget::currentChanged,slot,
+                [slot,contents,index,create=std::move(phrasePane)](int selected) {
+                    if (selected==index && contents->isEmpty()) contents->addWidget(create(slot));
+                });
+        }
         if (performancePane) {
             auto *scroll = new QScrollArea(tabs);
             scroll->setObjectName("QuickPerformanceScroll");
             scroll->viewport()->setObjectName("QuickPerformanceViewport");
             scroll->setFrameShape(QFrame::NoFrame);
             scroll->setWidgetResizable(true);
-            const int index = tabs->addTab(scroll, QStringLiteral("Performance"));
+            const int index = tabs->addTab(scroll, QStringLiteral("Графика и FPS"));
             connect(tabs,&QTabWidget::currentChanged,scroll,
                 [scroll,index,create=std::move(performancePane)](int selected) {
                     if (selected == index && !scroll->widget()) scroll->setWidget(create(scroll));
@@ -309,6 +362,27 @@ public:
         connect(tabs,&QTabWidget::currentChanged,this,[open=std::move(openCrosshair)](int index) {
             if (index==1) open();
         });
+        auto *group=new QButtonGroup(this);
+        for (int i=0;i<tabs->count();++i) {
+            const auto name=tabs->tabText(i);
+            compact->addItem(name);
+            auto *button=new QPushButton(name,navigation);
+            button->setObjectName(name==QStringLiteral("Спаммер") ? QStringLiteral("QuickShowPhrases")
+                                                                    : QStringLiteral("QuickSection%1").arg(i));
+            button->setCheckable(true);
+            button->setMinimumSize(164,38);
+            button->setCursor(Qt::PointingHandCursor);
+            group->addButton(button,i);
+            links->addWidget(button);
+        }
+        links->addStretch();
+        group->button(0)->setChecked(true);
+        connect(group,&QButtonGroup::idClicked,tabs,&QTabWidget::setCurrentIndex);
+        connect(compact,&QComboBox::activated,tabs,&QTabWidget::setCurrentIndex);
+        connect(tabs,&QTabWidget::currentChanged,this,[this,group](int index) {
+            compact->setCurrentIndex(index);
+            group->button(index)->setChecked(true);
+        });
         animation.setInterval(42);
         connect(&animation,&QTimer::timeout,this,[this] {
             if (!isVisible()) {animation.stop(); return;}
@@ -327,33 +401,43 @@ public:
     }
     void showCrosshair() { tabs->setCurrentIndex(1); }
 
-    void flushSensitivity() {
-        pending.stop();
+    void flushSensitivity(bool commitText=false) {
         if (!sensitivityReady) return;
+        if (commitText) for (auto *field:inputs) field->interpretText();
+        pending.stop();
         const SensitivityValues values{inputs[0]->value(),inputs[1]->value(),inputs[2]->value()};
-        if (values.matches(lastApplied)) return;
-        if (applySensitivity(values)) {
-            lastApplied=values;
-            feedback->setText(QStringLiteral("S %1   ·   X %2   ·   Y %3")
-                              .arg(values.sensitivity,0,'f',3).arg(values.x,0,'f',3).arg(values.y,0,'f',3));
-        } else {
-            feedback->setText(QStringLiteral("Клиент не подтвердил изменение сенсы."));
+        if (!values.matches(lastApplied)) submit(values);
+    }
+
+    bool submit(const SensitivityValues &values) {
+        const auto result=applySensitivity(values);
+        if (result==SensitivityResult::Failed) {
+            feedback->setText(QStringLiteral("Не удалось сохранить. Проверь вкладку Standoff 2 и повтори."));
+            return false;
         }
+        lastApplied=values;
+        feedback->setText(result==SensitivityResult::Applied ? QStringLiteral("Применено и сохранено.") :
+            QStringLiteral("Сохранено. Чтобы применить сейчас, закрой меню и открой редактор управления."));
+        return true;
     }
 
     bool restoreOriginalSensitivity(const SensitivityValues &original) {
-        if (!original.valid()) return false;
-        if (!applySensitivity(original)) return false;
-        pending.stop();
-        lastApplied=original;
+        if (!original.valid() || !submit(original)) return false;
         const double saved[]{original.sensitivity,original.x,original.y};
         for (int i=0;i<3;++i) inputs[i]->setValue(saved[i]);
         pending.stop();
-        feedback->clear();
         return true;
     }
 
 protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const bool compactMode=width()<800 || height()<450;
+        navigation->setVisible(!compactMode);
+        compact->setVisible(compactMode);
+        titleLabel->setVisible(!compactMode);
+        shortcutLabel->setVisible(!compactMode);
+    }
     void showEvent(QShowEvent *event) override {
         QWidget::showEvent(event);
         if (rgb) animation.start();
@@ -404,6 +488,9 @@ private:
     QPointF baseline;
     SensitivityValues lastApplied;
     QDoubleSpinBox *inputs[3]{};
+    QWidget *navigation;
+    QComboBox *compact;
+    QLabel *titleLabel,*shortcutLabel;
     QTabWidget *tabs;
     QWidget *crosshair;
     QLabel *notice,*feedback;
@@ -419,6 +506,7 @@ public:
                                           QKeySequence::PortableText);
         if (!virtualKey(shortcut)) shortcut=QKeySequence(Qt::Key_F6);
         capture.normalizeBind(virtualKey(capture.bind()));
+        phrases.resolveDefaultRepeat(capture.bind());
         qApp->installNativeEventFilter(this);
         foregroundController=this;
         foregroundEvents=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,
@@ -472,6 +560,11 @@ public:
         if (!coreLicensed) return false;
         const auto type=event->type();
         const auto id=widget->objectName();
+        if (type==QEvent::Show && widget->inherits("bs::ui::KeymapEditor") && standoffSelected()) {
+            editor=widget;
+            if (deferred.valid() && readNativeSensitivity().matches(deferred) &&
+                sendNativeSensitivity(editor,deferred)) deferred={};
+        }
         if (id=="XantaresTabs" && widget!=tabs) {
             if (auto *bar=qobject_cast<QTabBar *>(widget)) {
                 if (tabs) QObject::disconnect(tabs,nullptr,this,nullptr);
@@ -481,7 +574,7 @@ public:
                     sounds.setGameWindow(nullptr);
                     capture.stop();
                     performance.stopBenchmark();
-                    if (!gameSelected()) close();
+                    if (panel) close();
                     response.gameContext(standoffSelected());
                     updateRegistration();
                 });
@@ -646,7 +739,7 @@ private:
         return tabs && main && tabs->currentIndex()>=0 && !wallpaperHomeTab(tabs);
     }
     bool standoffSelected() const {
-        return coreLicensed && gameSelected() && tabs->tabText(tabs->currentIndex()).compare("STANDOFF 2",Qt::CaseInsensitive)==0;
+        return coreLicensed && gameSelected() && isStandoffTab(tabs->tabText(tabs->currentIndex()));
     }
     void unregisterBind() {
         if (registered) UnregisterHotKey(nullptr,hotkeyId);
@@ -915,23 +1008,16 @@ private:
         const QPoint offset((area.width()-size.width())/2,(area.height()-size.height())/2);
         panel->setGeometry(QRect(main->mapToGlobal(area.topLeft()+offset),size));
     }
-    bool applySensitivity(const SensitivityValues &values) {
-        if (!standoffSelected()) return false;
-        QWidget *editor=nullptr;
-        for (auto *widget:main->findChildren<QWidget *>())
-            if (qstrcmp(widget->metaObject()->className(),"bs::ui::KeymapEditor")==0) {editor=widget;break;}
-        if (!editor) for (auto *widget:QApplication::topLevelWidgets())
-            if (qstrcmp(widget->metaObject()->className(),"bs::ui::KeymapEditor")==0 &&
-                widget->parentWidget()==main) {editor=widget;break;}
-        const auto previous=readNativeSensitivity();
-        if (!sendNativeSensitivity(editor,values)) return false;
-        if (saveNativeSensitivity(values)) return true;
-        if (previous.valid()) {
-            sendNativeSensitivity(editor,previous);
-            saveNativeSensitivity(previous);
-        }
-        return false;
+    SensitivityResult applySensitivity(const SensitivityValues &values) {
+        if (!standoffSelected()) return SensitivityResult::Failed;
+        if (!editor) editor=cameraEditor(main);
+        const auto result=updateSensitivity(editor,values);
+        if (result!=SensitivityResult::Failed)
+            deferred=result==SensitivityResult::Saved ? values : SensitivityValues{};
+        return result;
     }
+    QPointer<QWidget> editor;
+    SensitivityValues deferred;
     void restoreFpsCheckbox() {
         if (!nativeFps || !apologyFps) return;
         auto *layout=nativeFps->parentWidget()->layout();
@@ -1025,7 +1111,7 @@ private:
         closing=true;
         sounds.stopPreview();
         const bool restoreFocus=main && foregroundClient() && main->isVisible() && !main->isMinimized();
-        panel->flushSensitivity();
+        panel->flushSensitivity(true);
         if (crosshairUpdate.isActive() && crossPage) {
             if (auto *apply=crossPage->findChild<QAbstractButton *>("CrosshairApplyButton");
                 apply && apply->isVisible() && apply->isEnabled()) apply->click();

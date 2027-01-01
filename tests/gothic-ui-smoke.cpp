@@ -112,15 +112,20 @@ int main(int argc, char **argv) {
     sounds.setLicensed(true);
     input_response::Controller response(fixture.filePath("response.ini"));
     int phrasesOpened = 0, crosshairOpened = 0;
-    QuickSettingsPanel menu(&host, [](const SensitivityValues &) { return false; }, [] {}, [] {},
+    QuickPhrases tool;
+    tool.resolveDefaultRepeat(capture.bind());
+    QuickSettingsPanel menu(&host, [](const SensitivityValues &) { return SensitivityResult::Applied; }, [] {}, [] {},
         [&] { ++crosshairOpened; }, "F6",
-        [&](QWidget *parent) { ++phrasesOpened; return new QLabel(QStringLiteral("Спаммер"), parent); },
+        [&](QWidget *parent) {
+            ++phrasesOpened;
+            return tool.createPane(parent,[] {return QKeySequence(Qt::Key_F6);},[](bool){});
+        },
         [&](QWidget *parent) {
             return performance.createPane(parent, [](bool) {}, [](const QKeySequence &) { return QString(); },
                                           [] {}, [] { return QString(); });
         }, &response,
         [&](QWidget *parent) { return capture.createPane(parent, [] {}, [](QWidget *) {}, [](bool) {}); },
-        [&](QWidget *parent) { return new apology_sounds::Pane(parent, sounds, [](bool) {}); });
+        [&](QWidget *parent) { return new apology_sounds::Pane(parent, sounds, [](bool) {}); },[] {});
     reticle::Layer layer(fixture.filePath("crosshair.ini"));
     auto *page = new QWidget(menu.crosshairContainer());
     auto *galleryLayout = new QVBoxLayout(page);
@@ -131,25 +136,36 @@ int main(int argc, char **argv) {
     auto *tabs = menu.findChild<QTabWidget *>("QuickSettingsTabs");
     auto *close = menu.findChild<QPushButton *>("QuickClose");
     const auto *heading = menu.findChild<QLabel *>("QuickSettingsTitle");
-    if (!tabs || tabs->count() != 5 || !heading || menu.findChild<QWidget *>("QuickCapture")) return 7;
+    if (!tabs || tabs->count() != 7 || !heading || menu.findChild<QWidget *>("QuickCapture")) return 7;
     for (const auto &size : {QSize(1280,1024), QSize(1920,1080), QSize(520,340), QSize(420,300)}) {
         host.resize(size);
         menu.resize(QuickSettingsPanel::fittedSize(size));
         menu.show();
         app.processEvents();
         if (menu.width() > size.width() || menu.height() > size.height() || !visibleWithin(close, menu) ||
-            heading->height() < heading->heightForWidth(heading->width())) return 8;
+            (heading->isVisible() && heading->height() < heading->heightForWidth(heading->width()))) return 8;
+        auto *compact=menu.findChild<QComboBox *>("QuickSection");
+        if (!compact || compact->isVisible()!=(size.width()<800)) return 35;
         for (int index = 0; index < tabs->count(); ++index) {
             tabs->setCurrentIndex(index);
             if (!render(menu, QStringLiteral("f6-%1x%2-tab%3").arg(size.width()).arg(size.height()).arg(index)))
                 return 9;
             if (tabs->currentWidget()->width() > menu.width() || tabs->currentWidget()->height() > menu.height())
                 return 10;
+            if (compact->currentIndex()!=index) return 36;
+            if (index==2) {
+                auto *save=menu.findChild<QPushButton *>("QuickPhraseSave");
+                auto *bind=menu.findChild<QPushButton *>("QuickPhraseBind0_0");
+                if (!bind || !visibleWithin(save,menu)) return 37;
+                if (size.width()>800) {
+                    if (!visibleWithin(bind,menu) || menu.childAt(bind->mapTo(&menu,bind->rect().center()))!=bind) return 38;
+                }
+            }
         }
         auto *scroll = menu.findChild<QScrollArea *>("QuickCaptureScroll");
         if (!scroll || !scroll->widget()) return 11;
         if (size.width() == 420) {
-            tabs->setCurrentIndex(3);
+            tabs->setCurrentIndex(4);
             app.processEvents();
             if (scroll->verticalScrollBar()->maximum() <= 0) return 12;
             scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());

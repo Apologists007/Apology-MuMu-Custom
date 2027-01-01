@@ -361,10 +361,13 @@ public:
         auto *column=new QVBoxLayout(pane);
         column->setContentsMargins(12,10,12,8);
 
-        column->addWidget(vulkanControls(pane,[this] { return licensed ? findCanvas(window).pid : 0; }));
-
         auto *tabs=new QTabWidget(pane);
         column->addWidget(tabs,1);
+        auto *graphics=new QWidget(tabs);
+        auto *graphicsLayout=new QVBoxLayout(graphics);
+        graphicsLayout->addWidget(vulkanControls(graphics,[this] { return licensed ? findCanvas(window).pid : 0; }));
+        graphicsLayout->addStretch();
+        tabs->addTab(graphics,QStringLiteral("Эффекты"));
         auto *overlay=new QWidget(tabs);
         auto *overlayLayout=new QVBoxLayout(overlay);
         overlayLayout->setContentsMargins(0,0,0,0);
@@ -544,17 +547,17 @@ public:
             benchmarkStatus->setText(QStringLiteral("Настройки сохранены"));
         });
         connect(benchmarkButton,&QPushButton::clicked,bench,[this,length] {toggleBenchmark(length->currentData().toInt());});
-        tabs->addTab(bench,QStringLiteral("Бенчмарк"));
+        tabs->addTab(bench,QStringLiteral("Замер FPS"));
         historyPane=new benchmark::HistoryPane(tabs);
         tabs->addTab(historyPane,QStringLiteral("История"));
         if (frameGenerationLicensed)
             tabs->addTab(createFrameGenerationPane(tabs),QStringLiteral("Генерация кадров"));
-        // Hidden pages (especially the benchmark table) must not force
-        // horizontal scrolling of the Vulkan controls above the overlay.
+        // Hidden pages must not force scrolling of the selected section.
         const auto fitPage=[tabs](int selected) {
             for (int i=0;i<tabs->count();++i) {
                 auto *page=tabs->widget(i);
-                page->setSizePolicy(i==selected ? QSizePolicy::Preferred : QSizePolicy::Ignored,QSizePolicy::Preferred);
+                const auto policy=i==selected ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+                page->setSizePolicy(policy,policy);
             }
             tabs->updateGeometry();
         };

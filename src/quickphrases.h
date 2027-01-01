@@ -11,6 +11,7 @@
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QStackedWidget>
 #include <QToolButton>
 #include <array>
 #include <QFile>
@@ -135,11 +136,17 @@ public:
         : QPushButton(parent), binding(std::move(binding)), hotkey(hotkey), allowMouse(allowMouse),
           captureChanged(std::move(captureChanged)) {
         setAutoDefault(false);
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::PointingHandCursor);
+        setMinimumHeight(32);
+        setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+        setMinimumWidth(104);
         refresh();
         connect(this,&QPushButton::clicked,this,[this] {
             if (capturing) return;
+            setFocus(Qt::MouseFocusReason);
             capturing=true;
-            setText(QStringLiteral("Нажми клавишу…"));
+            setText(QStringLiteral("Нажми…"));
             qApp->installEventFilter(this);
             this->captureChanged(true);
         });
@@ -167,7 +174,8 @@ protected:
         if (event->type()==QEvent::KeyPress || event->type()==QEvent::KeyRelease) {
             const auto *key=static_cast<QKeyEvent *>(event);
             if (key->isAutoRepeat()) return true;
-            const UINT vk=key->nativeVirtualKey();
+            UINT vk=key->nativeVirtualKey();
+            if (!vk) vk=ApologyHotkey::keyboard(QKeySequence(key->key()),true).key;
             const bool modifier=key->key()==Qt::Key_Shift || key->key()==Qt::Key_Control || key->key()==Qt::Key_Alt;
             if (hotkey && key->key()==Qt::Key_Escape && key->modifiers()==Qt::NoModifier) {
                 finish();
@@ -206,7 +214,10 @@ private:
         refresh();
         captureChanged(false);
     }
-    void refresh() { setText(binding.isEmpty() ? QStringLiteral("Назначить") : binding); }
+    void refresh() {
+        const auto parsed=ApologyHotkey::parse(binding);
+        setText(binding.isEmpty() ? QStringLiteral("Назначить") : parsed.key ? parsed.text() : binding);
+    }
     void assign(ApologyHotkey key) { binding=key.text(); if (onAssign) onAssign(binding); finish(); }
 
     QString binding;
@@ -228,6 +239,15 @@ public:
 
     ~QuickPhrases() override { stopListening(); }
 
+    void resolveDefaultRepeat(const QKeySequence &recording) {
+        // A stock F9 once conflicted with the recorder and blocked saving every field.
+        if (options.profiles.isEmpty() || !stockRepeat ||
+            !(ApologyHotkey::keyboard(recording)==ApologyHotkey{VK_F9,0})) return;
+        auto &repeat=options.profiles.first().repeat;
+        if (!(ApologyHotkey::parse(repeat)==ApologyHotkey{VK_F9,0})) return;
+        repeat=uses(ApologyHotkey{VK_F9,MOD_SHIFT}) ? QString{} : QStringLiteral("Shift+F9");
+    }
+
     QWidget *createPane(QWidget *parent,std::function<QKeySequence()> menuBind,
                         std::function<void(bool)> captureChanged,std::function<QKeySequence()> overlayBind={},
                         std::function<QKeySequence()> captureBind={},std::function<QKeySequence()> benchmarkBind={}) {
@@ -240,6 +260,9 @@ public:
         toggle->setProperty("apologySwitch", true);
         toggle->setChecked(enabled);
         toggle->setEnabled(!options.profiles.isEmpty());
+        toggle->setMinimumHeight(32);
+        toggle->setCursor(Qt::PointingHandCursor);
+        toggle->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
         layout->addWidget(toggle);
         auto *status=new QLabel(pane);
         status->setObjectName("QuickPhrasesStatus");
@@ -256,43 +279,55 @@ public:
         auto proposed=std::make_shared<Options>(options);
         auto *tabs=new QTabWidget(pane);
         tabs->setObjectName("QuickPhraseOptions");
-        auto *sets=addPage(tabs,QStringLiteral("Бинды и наборы"));
-        auto *sequence=addPage(tabs,QStringLiteral("Клавиши и задержки"));
+        auto *sets=addPage(tabs,QStringLiteral("Кнопки"));
+        auto *sequence=addPage(tabs,QStringLiteral("Чат и задержки"));
         layout->addWidget(tabs,1);
-        sets->addWidget(new QLabel(QStringLiteral("Нажми клавишу или Mouse3–5. × очищает поле."),
-                                   sets->parentWidget()),0,0,1,4);
-
-        const QString labels[]{QStringLiteral("Один раз"),QStringLiteral("Повтор вкл. / выкл."),
+        auto *fields=sets->parentWidget();
+        auto *help=new QLabel(QStringLiteral("Выбери кнопку, нажми клавишу или Mouse3–5 и сохрани. Esc отменяет назначение."),fields);
+        help->setWordWrap(true);
+        sets->addWidget(help,0,0,1,2);
+        auto *selector=new QComboBox(fields);
+        selector->setObjectName("QuickPhraseProfile");
+        selector->setAccessibleName(QStringLiteral("Набор фраз"));
+        sets->addWidget(new QLabel(QStringLiteral("Набор фраз"),fields),1,0);
+        sets->addWidget(selector,1,1);
+        auto *profiles=new QStackedWidget(fields);
+        sets->addWidget(profiles,2,0,1,2);
+        const QString labels[]{QStringLiteral("Отправить один раз"),QStringLiteral("Повтор вкл. / выкл."),
                                QStringLiteral("Начать сначала"),QStringLiteral("Доп. клавиша чата")};
-        int row=1;
         for (auto &profile : proposed->profiles) {
-            auto *name=new QLabel(profile.name,sets->parentWidget());
-            name->setTextFormat(Qt::PlainText);
-            sets->addWidget(name,row++,0,1,4);
+            selector->addItem(profile.name);
+            auto *page=new QWidget(profiles);
+            auto *form=new QGridLayout(page);
+            form->setContentsMargins(0,4,0,4);
+            form->setVerticalSpacing(7);
+            form->setColumnStretch(0,1);
+            form->setColumnStretch(1,2);
             QString *binds[]{&profile.once,&profile.repeat,&profile.reset,&profile.extraKey};
             for (int i=0;i<4;++i) {
-                const int column=(i%2)*2;
-                sets->addWidget(new QLabel(labels[i],sets->parentWidget()),row+i/2,column);
-                addBind(sets,row+i/2,column+1,*binds[i],i!=3,captureChanged);
+                form->addWidget(new QLabel(labels[i],page),i,0);
+                auto *button=addBind(form,i,1,*binds[i],i!=3,captureChanged,status);
+                button->setAccessibleName(profile.name+" · "+labels[i]);
+                button->setObjectName(QStringLiteral("QuickPhraseBind%1_%2").arg(profiles->count()).arg(i));
             }
-            row+=2;
-            sets->addWidget(new QLabel(QStringLiteral("Порядок фраз"),sets->parentWidget()),row,0);
-            auto *order=new QComboBox(sets->parentWidget());
+            form->addWidget(new QLabel(QStringLiteral("Порядок фраз"),page),4,0);
+            auto *order=new QComboBox(page);
             order->addItems({QStringLiteral("Случайный"),QStringLiteral("По порядку")});
             order->setCurrentIndex(profile.sequential ? 1 : 0);
             connect(order,&QComboBox::currentIndexChanged,order,[&profile](int i) {profile.sequential=i==1;});
-            sets->addWidget(order,row++,1);
-            sets->setRowMinimumHeight(row++,8);
+            form->addWidget(order,4,1);
+            profiles->addWidget(page);
         }
-        sets->addWidget(new QLabel(QStringLiteral("Выключить Toolza"),sets->parentWidget()),row,0);
-        addBind(sets,row++,1,proposed->stop,true,captureChanged);
-        auto *hook=new QCheckBox(QStringLiteral("Перехватывать клавиатурные бинды"),sets->parentWidget());
+        connect(selector,&QComboBox::currentIndexChanged,profiles,&QStackedWidget::setCurrentIndex);
+        sets->addWidget(new QLabel(QStringLiteral("Выключить спаммер"),fields),3,0);
+        addBind(sets,3,1,proposed->stop,true,captureChanged,status);
+        sets->setRowStretch(4,1);
+        sets->setColumnStretch(0,1);
+        sets->setColumnStretch(1,2);
+        auto *hook=new QCheckBox(QStringLiteral("Перехватывать клавиатурные бинды"),sequence->parentWidget());
         hook->setChecked(options.hook);
         connect(hook,&QCheckBox::toggled,hook,[proposed](bool value) {proposed->hook=value;});
-        sets->addWidget(hook,row++,0,1,4);
-        sets->setRowStretch(row,1);
-        sets->setColumnStretch(1,1);
-        sets->setColumnStretch(3,1);
+        sequence->addWidget(hook,11,0,1,3);
 
         sequence->addWidget(new QLabel(QStringLiteral("Шаг"),sequence->parentWidget()),0,0);
         sequence->addWidget(new QLabel(QStringLiteral("Клавиша"),sequence->parentWidget()),0,1);
@@ -304,7 +339,7 @@ public:
         for (int i=0;i<6;++i) {
             sequence->addWidget(new QLabel(steps[i],sequence->parentWidget()),i+1,0);
             const int k=keyIndex[i];
-            if (k>=0) addBind(sequence,i+1,1,proposed->chat[k],false,captureChanged);
+            if (k>=0) addBind(sequence,i+1,1,proposed->chat[k],false,captureChanged,status);
             if (i<5) addNumber(sequence,i+1,2,proposed->delay[i],60000);
         }
         sequence->addWidget(new QLabel(QStringLiteral("Удержание клавиши, мс"),sequence->parentWidget()),7,0);
@@ -323,13 +358,16 @@ public:
         title->setPlaceholderText(QStringLiteral("Фильтр по заголовку выключен"));
         connect(title,&QLineEdit::textChanged,title,[proposed](const QString &value) {proposed->window=value.trimmed();});
         sequence->addWidget(title,10,1,1,2);
-        sequence->setRowStretch(11,1);
+        sequence->setRowStretch(12,1);
         sequence->setColumnStretch(1,1);
         sequence->setColumnStretch(2,1);
 
         auto *footer=new QHBoxLayout;
         auto *save=new QPushButton(QStringLiteral("Сохранить"),pane);
         save->setObjectName("QuickPhraseSave");
+        save->setMinimumHeight(34);
+        save->setProperty("accent",true);
+        save->setCursor(Qt::PointingHandCursor);
         save->setAutoDefault(false);
         footer->addWidget(save);
         footer->addWidget(status,1);
@@ -443,21 +481,27 @@ private:
         return grid;
     }
 
-    static void addBind(QGridLayout *grid,int row,int column,QString &value,
-                        bool hotkey,const std::function<void(bool)> &capture) {
+    static PhraseBindButton *addBind(QGridLayout *grid,int row,int column,QString &value,
+                        bool hotkey,const std::function<void(bool)> &capture,QLabel *status) {
         auto *holder=new QWidget(grid->parentWidget());
         auto *line=new QHBoxLayout(holder);
         line->setContentsMargins(0,0,0,0);
         line->setSpacing(4);
         auto *button=new PhraseBindButton(value,hotkey,capture,holder);
-        button->onAssign=[&value](const QString &binding) {value=binding;};
+        button->onAssign=[&value,status](const QString &binding) {
+            value=binding;
+            status->setText(QStringLiteral("Нажми «Сохранить», чтобы применить кнопки."));
+        };
         line->addWidget(button,1);
         auto *clear=new QToolButton(holder);
         clear->setText(QStringLiteral("×"));
+        clear->setFixedSize(32,32);
+        clear->setCursor(Qt::PointingHandCursor);
         clear->setAccessibleName(QStringLiteral("Очистить клавишу"));
         line->addWidget(clear);
         QObject::connect(clear,&QToolButton::clicked,button,&PhraseBindButton::clear);
         grid->addWidget(holder,row,column);
+        return button;
     }
 
     static void addNumber(QGridLayout *grid,int row,int column,int &value,int max) {
@@ -481,9 +525,15 @@ private:
         const QDir legacy(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)+"/so2_spammer/dist");
         const QDir installed(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/Apology/Spammer");
         const QDir shipped(defaultAsset("Spammer"));
-        QDir source = shipped;
-        if (QFileInfo::exists(installed.filePath("config.json"))) source = installed;
-        if (QFileInfo::exists(legacy.filePath("config.json"))) source = legacy;
+        for (const auto &source : {legacy,installed,shipped}) {
+            if (!QFileInfo::exists(source.filePath("config.json"))) continue;
+            options=Options{};
+            loadSource(settings,source);
+            if (!options.profiles.isEmpty()) return;
+        }
+    }
+
+    void loadSource(const QSettings &settings,const QDir &source) {
         const auto root=source.canonicalPath();
         if (root.isEmpty()) return;
         const auto defaults=readJson(source.filePath("config.json")).object();
@@ -520,6 +570,7 @@ private:
             if (name.isEmpty() || !file.startsWith(root+'/',Qt::CaseInsensitive) || !QFileInfo(file).isFile()) continue;
             const auto key=QStringLiteral("toolza/profile%1/").arg(options.profiles.size());
             const auto custom=overrides.value(QDir(root).relativeFilePath(file)).toObject();
+            if (options.profiles.isEmpty()) stockRepeat=!custom.contains("repeat");
             options.profiles.append(Profile{name,file,
                 custom.value("once").toString(settings.value(key+"copy",cfg.value("once").toString()).toString()),
                 custom.value("repeat").toString(cfg.value("spam").toString()),
@@ -567,6 +618,7 @@ private:
             if (text.isEmpty()) continue;
             const auto keys=ApologyHotkey::parse(text);
             if (!keys.key) return QStringLiteral("Не распознано: %1").arg(text);
+            if (keys==captureBind) return QStringLiteral("%1 занята записью. Выбери другую клавишу.").arg(text);
             if (seen.contains(keys)) return QStringLiteral("Бинд уже используется: %1").arg(text);
             if (!proposed.typeText && keys==ApologyHotkey{'V',MOD_CONTROL})
                 return QStringLiteral("Ctrl+V нужен для вставки фразы.");
@@ -599,6 +651,7 @@ private:
         settings.setValue("toolza/options",QJsonDocument(settingsData).toJson(QJsonDocument::Compact));
         settings.sync();
         if (settings.status()!=QSettings::NoError) return QStringLiteral("Не удалось сохранить настройки.");
+        stockRepeat=false;
         options=proposed;
         options.profiles.detach();
         hotkeyProblem.clear();
@@ -948,6 +1001,6 @@ private:
     bool heldCtrl=false,sending=false;
     HWND gameWindow=nullptr;
     quint64 bindingGeneration=0;
-    bool enabled=false;
+    bool enabled=false,stockRepeat=false;
     QString hotkeyProblem,lastAction;
 };

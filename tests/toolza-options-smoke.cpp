@@ -56,6 +56,15 @@ static void waitFor(int ms) {
     loop.exec();
 }
 
+static void pointer(QWidget *button,Qt::MouseButton key=Qt::LeftButton) {
+    const auto pos=button->rect().center();
+    for (auto type:{QEvent::MouseButtonPress,QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type,pos,button->mapToGlobal(pos),key,
+                          type==QEvent::MouseButtonPress ? key : Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(button,&event);
+    }
+}
+
 static int phrases() {
     QTemporaryDir fixture;
     const auto file=fixture.filePath("phrases.json");
@@ -64,6 +73,14 @@ static int phrases() {
     bank.close();
     QuickPhrases tool;
     if (tool.options.profiles.size()<2) return 11;
+    tool.options.profiles[0].repeat="F9";
+    tool.stockRepeat=true;
+    tool.resolveDefaultRepeat(QKeySequence(Qt::Key_F9));
+    if (tool.options.profiles.first().repeat!="Shift+F9") return 23;
+    tool.stockRepeat=false;
+    tool.options.profiles[0].repeat="F9";
+    tool.resolveDefaultRepeat(QKeySequence(Qt::Key_F9));
+    if (tool.options.profiles.first().repeat!="F9") return 24;
     tool.sourceRoot=fixture.path();
     tool.options.profiles.clear();
     tool.options.profiles.append({"Fixture",file,"Mouse5","Mouse4","Mouse3","",true});
@@ -98,7 +115,12 @@ static int phrases() {
     if (tool.heldKey || tool.sending || sent.size()!=released) return 16;
 
     QWidget parent;
-    auto *pane=tool.createPane(&parent,[] {return QKeySequence(Qt::Key_F6);},[](bool) {});
+    bool capturing=false;
+    auto *pane=tool.createPane(&parent,[] {return QKeySequence(Qt::Key_F6);},[&](bool value) {capturing=value;});
+    parent.resize(680,480);
+    pane->resize(parent.size());
+    parent.show();
+    QApplication::processEvents();
     const auto *tabs=pane->findChild<QTabWidget *>("QuickPhraseOptions");
     auto *save=pane->findChild<QPushButton *>("QuickPhraseSave");
     if (!tabs || tabs->count()!=2 || !save || pane->findChildren<QSpinBox *>().size()!=8) return 17;
@@ -116,10 +138,25 @@ static int phrases() {
     for (auto *button : tabs->findChildren<QPushButton *>())
         if (button->text()=="Mouse5") bind=button;
     if (!bind) return 21;
-    bind->click();
+    pointer(bind);
+    if (!capturing) return 25;
+    pointer(bind,Qt::ForwardButton);
+    if (capturing || bind->text()!="Mouse5") return 26;
+    pointer(bind);
+    QKeyEvent cancel(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+    QApplication::sendEvent(bind,&cancel);
+    if (capturing || bind->text()!="Mouse5") return 27;
+    pointer(bind);
     QKeyEvent event(QEvent::KeyPress,Qt::Key_K,Qt::AltModifier,0,'K',0);
     QApplication::sendEvent(bind,&event);
     if (bind->text()!="Alt+K") {fprintf(stderr,"captured %s (vk %u)\n",qPrintable(bind->text()),event.nativeVirtualKey());return 22;}
+    auto *clear=bind->parentWidget()->findChild<QToolButton *>();
+    if (!clear) return 28;
+    pointer(clear);
+    pointer(bind);
+    pointer(bind,Qt::ForwardButton);
+    pointer(save);
+    if (capturing || tool.options.profiles.first().once!="Mouse5" || tool.options.delay[0]!=134) return 29;
     return 0;
 }
 

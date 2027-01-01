@@ -73,7 +73,7 @@ static int checkPane() {
     QuickSettingsPanel quick(&host,[&](const SensitivityValues &values) {
         ++adjustments;
         applied=values;
-        return true;
+        return SensitivityResult::Applied;
     },[] {},[] {},[] {},"F6",{},{},&reopened);
     quick.resize(720,480);
     quick.show();
@@ -89,6 +89,27 @@ static int checkPane() {
     if (adjustments!=1 || !applied.matches({.321,.91,.94}) || reopened.current().mode!=Default) return 28;
     quick.findChild<QPushButton *>("QuickRestoreOriginalSensitivity")->click();
     if (s->value()!=.313 || x->value()!=.8 || y->value()!=.8) return 29;
+    auto *line=s->findChild<QLineEdit *>();
+    if (!line || !isStandoffTab(" Standoff 2 ") || !isStandoffTab("STANDOFF 2 (2)") ||
+        isStandoffTab("Standoff 2 Training")) return 31;
+    for (const auto *text:{"0,427","2.125"}) {
+        line->selectAll();
+        line->insert(text);
+        quick.flushSensitivity(true);
+        const double wanted=text[1]==',' ? .427 : 2.125;
+        if (!applied.matches({wanted,.8,.8})) return 32;
+    }
+    if (updateSensitivity(nullptr,applied,[](const auto &){return true;})!=SensitivityResult::Saved ||
+        updateSensitivity(nullptr,applied,[](const auto &){return false;})!=SensitivityResult::Failed) return 33;
+    auto *slider=quick.findChild<QWidget *>("QuickSensitivity")->findChild<QSlider *>();
+    const auto point=slider->rect().center();
+    QMouseEvent down(QEvent::MouseButtonPress,point,slider->mapToGlobal(point),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QMouseEvent up(QEvent::MouseButtonRelease,point,slider->mapToGlobal(point),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(slider,&down);
+    QApplication::sendEvent(slider,&up);
+    quick.flushSensitivity();
+    const auto middle=(slider->minimum()+slider->maximum())/2000.;
+    if (qAbs(applied.sensitivity-middle)>.04 || qAbs(applied.sensitivity-s->value())>.0005) return 34;
     return 0;
 }
 
