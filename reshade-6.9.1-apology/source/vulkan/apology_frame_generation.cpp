@@ -91,14 +91,22 @@ namespace
         return result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
     }
 
-    const VkBaseInStructure *unsupported_present(const VkPresentInfoKHR &info)
+    const VkBaseInStructure *unsupported_present(const VkPresentInfoKHR &info, bool &has_present_fence)
     {
-        // Dirty regions on the original present are fine. Timing, device groups,
-        // presentation fences and other chained metadata require separate handling.
-        for (auto *entry = static_cast<const VkBaseInStructure *>(info.pNext); entry; entry = entry->pNext)
-            if (entry->sType != VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR)
+        for (auto *entry = static_cast<const VkBaseInStructure *>(info.pNext); entry; entry = entry->pNext) {
+            // The KHR and EXT forms have the same structure type and layout.
+            if (entry->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_KHR)
+                has_present_fence = true;
+            else if (entry->sType != VK_STRUCTURE_TYPE_PRESENT_REGIONS_KHR)
                 return entry;
+        }
         return nullptr;
+    }
+
+    bool present_was_enqueued(VkResult result)
+    {
+        return present_succeeded(result) || result == VK_ERROR_OUT_OF_DATE_KHR ||
+            result == VK_ERROR_SURFACE_LOST_KHR || result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT;
     }
 }
 
@@ -118,6 +126,8 @@ namespace reshade::vulkan
         device_impl *device;
         command_queue_impl *queue;
         VkCommandPool pool = VK_NULL_HANDLE;
+        VkFence synthetic_present_fence = VK_NULL_HANDLE;
+        bool synthetic_present_pending = false;
         std::array<submission, 3> submissions{};
         std::vector<VkSemaphore> present_ready;
         static constexpr uint32_t max_input_waits = 32;
@@ -154,8 +164,12 @@ namespace reshade::vulkan
             if (submitted) {
                 const std::lock_guard lock(queue->_mutex);
                 queue->wait_idle();
+                if (synthetic_present_pending)
+                    device->_dispatch_table.WaitForFences(device->_orig, 1, &synthetic_present_fence, VK_TRUE, UINT64_MAX);
             }
             const auto &vk = device->_dispatch_table;
+            if (synthetic_present_fence != VK_NULL_HANDLE)
+                vk.DestroyFence(device->_orig, synthetic_present_fence, nullptr);
             for (const auto &submission : submissions) {
                 vk.DestroyFence(device->_orig, submission.fence, nullptr);
                 vk.DestroySemaphore(device->_orig, submission.acquired, nullptr);
@@ -405,7 +419,8 @@ namespace reshade::vulkan
         }
         if (info.waitSemaphoreCount > resources::max_input_waits)
             return pause(apology_fg::status::unsupported_present);
-        if (const auto *entry = unsupported_present(info)) {
+        bool has_present_fence = false;
+        if (const auto *entry = unsupported_present(info, has_present_fence)) {
             if (!_reported_unsupported) {
                 _reported_unsupported = true;
                 log::message(log::level::warning, "Apology Frame Generation: unsupported presentation metadata (%d).", static_cast<int>(entry->sType));
@@ -487,6 +502,27 @@ namespace reshade::vulkan
 
         const auto &vk = _device->_dispatch_table;
         const VkDevice device = _device->_orig;
+        if (wants_extra && has_present_fence) {
+            if (state.synthetic_present_fence == VK_NULL_HANDLE) {
+                const VkFenceCreateInfo fence { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+                if (vk.CreateFence(device, &fence, nullptr, &state.synthetic_present_fence) != VK_SUCCESS) {
+                    _failed = true;
+                    return pause(apology_fg::status::initialization_failed);
+                }
+            }
+            if (state.synthetic_present_pending) {
+                if (vk.GetFenceStatus(device, state.synthetic_present_fence) != VK_SUCCESS) {
+                    control->add_busy();
+                    control->set_status(apology_fg::status::queue_busy);
+                    wants_extra = false;
+                } else if (vk.ResetFences(device, 1, &state.synthetic_present_fence) != VK_SUCCESS) {
+                    _failed = true;
+                    return pause(apology_fg::status::initialization_failed);
+                } else {
+                    state.synthetic_present_pending = false;
+                }
+            }
+        }
         const auto queue_handle = reinterpret_cast<VkQueue>(queue->get_native());
         const size_t slot_index = state.next_submission;
         auto &submission = state.submissions[slot_index];
@@ -576,14 +612,22 @@ namespace reshade::vulkan
 
         bool pair_accepted = false;
         if (generated) {
+            const VkSwapchainPresentFenceInfoKHR synthetic_sync {
+                VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_KHR, nullptr, 1, &state.synthetic_present_fence
+            };
             VkPresentInfoKHR extra { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
+            if (has_present_fence)
+                extra.pNext = &synthetic_sync;
             extra.waitSemaphoreCount = 1;
             extra.pWaitSemaphores = &state.present_ready[generated_index];
             extra.swapchainCount = 1;
             extra.pSwapchains = info.pSwapchains;
             extra.pImageIndices = &generated_index;
             const auto extra_started = counter();
-            pair_accepted = present_succeeded(vk.QueuePresentKHR(queue_handle, &extra));
+            const auto extra_result = vk.QueuePresentKHR(queue_handle, &extra);
+            if (has_present_fence)
+                state.synthetic_present_pending = present_was_enqueued(extra_result);
+            pair_accepted = present_succeeded(extra_result);
             if (pair_accepted) {
                 state.record_present(control, false);
                 if (smooth && _mode == VK_PRESENT_MODE_IMMEDIATE_KHR)
@@ -593,6 +637,7 @@ namespace reshade::vulkan
             }
         }
 
+        // Keep the application's present fence on its original image only.
         VkPresentInfoKHR original = info;
         original.waitSemaphoreCount = 1;
         original.pWaitSemaphores = &state.present_ready[source_index];

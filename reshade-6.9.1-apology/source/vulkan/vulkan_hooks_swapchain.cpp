@@ -10,6 +10,7 @@
 #include "apology_rights.hpp"
 #if APOLOGY_FRAME_GENERATION
 #include "apology_frame_generation.hpp"
+#include <map>
 #endif
 #include "vulkan_impl_type_convert.hpp"
 #include "dll_log.hpp"
@@ -41,6 +42,10 @@ namespace
 	std::recursive_mutex s_suspended_mutex;
 	VkDevice s_suspended_device = VK_NULL_HANDLE;
 	vulkan_swapchain *s_suspended_swapchain = nullptr;
+#if APOLOGY_FRAME_GENERATION
+	std::mutex s_retired_frame_generation_mutex;
+	std::map<std::pair<VkDevice, VkSwapchainKHR>, std::shared_ptr<reshade::vulkan::apology_frame_generation>> s_retired_frame_generation;
+#endif
 
 	bool is_apology_surface(HWND window)
 	{
@@ -295,7 +300,13 @@ VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreat
 		swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR>(create_info.oldSwapchain);
 
 #if APOLOGY_FRAME_GENERATION
-		swapchain_impl->frame_generation.reset();
+		if (swapchain_impl->frame_generation)
+		{
+			// The application may still be waiting on its original present fences.
+			// Keep the semaphores they protect until it destroys the old swapchain.
+			const std::lock_guard lock(s_retired_frame_generation_mutex);
+			s_retired_frame_generation.emplace(std::make_pair(device, create_info.oldSwapchain), std::move(swapchain_impl->frame_generation));
+		}
 #endif
 		resume_runtime = is_apology_surface(hwnd) && hwnd == swapchain_impl->_hwnd &&
 			reshade::suspend_vulkan_effect_runtime(swapchain_impl);
@@ -457,6 +468,16 @@ void     VKAPI_CALL vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapch
 
 	reshade::vulkan::device_impl *const device_impl = g_vulkan_devices.at(dispatch_key_from_handle(device));
 	RESHADE_VULKAN_GET_DEVICE_DISPATCH_PTR(DestroySwapchainKHR, device_impl);
+
+#if APOLOGY_FRAME_GENERATION
+	decltype(s_retired_frame_generation)::node_type retired_fg;
+	{
+		const std::lock_guard lock(s_retired_frame_generation_mutex);
+		retired_fg = s_retired_frame_generation.extract(std::make_pair(device, swapchain));
+	}
+	if (retired_fg)
+		retired_fg.mapped().reset();
+#endif
 
 	reshade::vulkan::object_data<VK_OBJECT_TYPE_SWAPCHAIN_KHR> *swapchain_impl = device_impl->get_private_data_for_object<VK_OBJECT_TYPE_SWAPCHAIN_KHR, true>(swapchain);
 	if (swapchain_impl != nullptr)
