@@ -24,7 +24,14 @@ namespace reshade
 		};
 
 		api::device *device;
-		apology_motion::control session { GetCurrentProcessId(), true };
+		// Keep controls alive across a complete swapchain/runtime rebuild.
+		// Images and validity are always local to the individual swapchain.
+		static apology_motion::control &player_session()
+		{
+			static apology_motion::control channel(GetCurrentProcessId(), true);
+			return channel;
+		}
+		apology_motion::control &session = player_session();
 		api::sampler sampler = {};
 		api::pipeline_layout layout = {};
 		api::pipeline resolve = {}, detect = {}, weigh = {}, estimate = {}, classify = {};

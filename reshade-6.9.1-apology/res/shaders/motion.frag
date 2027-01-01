@@ -30,8 +30,10 @@ void main() {
     color=textureLod(frames[0],p,0);
     vec3 c=color.rgb;
     float guard=smoothstep(14,25,length(gl_FragCoord.xy-.5*size));
+    bool useHistory=temporal!=0 && texelFetch(frames[3],ivec2(0),0).r>.5;
+    if (spatial==0 && blend<=0 && !useHistory && blur<=0) return;
     vec3 lo=c, hi=c;
-    if (spatial!=0 || temporal!=0) {
+    if (spatial!=0 || useHistory) {
         vec3 l=raw(p-x), r=raw(p+x), t=raw(p-y), b=raw(p+y);
         lo=min(c,min(min(l,r),min(t,b)));
         hi=max(c,max(max(l,r),max(t,b)));
@@ -47,7 +49,7 @@ void main() {
         color.rgb=mix(color.rgb,textureLod(frames[1],p,0).rgb,blend);
         return;
     }
-    if ((blur<=0 && temporal==0) || guard==0) return;
+    if ((blur<=0 && !useHistory) || guard==0) return;
     vec4 f=texelFetch(frames[2],ivec2(gl_FragCoord.xy)/4,0);
     if (f.z<.12) return;
     vec2 prev=p+px*f.xy;
@@ -56,7 +58,7 @@ void main() {
     float confidence=f.z*guard*(1-smoothstep(.045,.17,peak(abs(c-history))));
     if (confidence<=0) return;
     float moving=smoothstep(.12,1.0,length(f.xy));
-    if (temporal!=0 && texelFetch(frames[3],ivec2(0),0).r>.5) {
+    if (useHistory) {
         float detail=smoothstep(.015,.12,peak(hi-lo));
         float weight=.32*confidence*detail*(1-smoothstep(1.6,2.9,length(f.xy)));
         if (blur>0) weight*=1-moving;

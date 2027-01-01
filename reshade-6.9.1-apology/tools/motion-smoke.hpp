@@ -36,8 +36,16 @@ namespace motion_test
 		resize_width = w;
 		resize_height = h;
 		resized = 0;
-		pass->release_images();
 		pass->session.set_blend(true);
+		if (w == width)
+		{
+			auto *dev = pass->device;
+			pass.reset();
+			pass = std::make_unique<reshade::motion_blur>(dev);
+			const auto s = pass->session.read();
+			REQUIRE(s.blend && s.graphics == apology_motion::stable && s.blur == 3);
+		}
+		else pass->release_images();
 	}
 	static void end_resize()
 	{
@@ -182,9 +190,9 @@ namespace motion_test
 				width,height,ms.size(),ms[ms.size()/2],ms[ms.size()*95/100]);
 		}
 		REQUIRE(frame == total && accumulated >= 75 && stable_count >= 30);
-		for (int i=4;i<=6;++i) REQUIRE(softened[i]>=20 && vertical[i]>=20);
+		for (int i=4;i<=6;++i) REQUIRE(softened[i]>=50 && vertical[i]>=50);
 		REQUIRE(energy[4] < energy[5] && energy[5] < energy[6]);
-		REQUIRE(softened[7] >= 6);
+		REQUIRE(softened[7] >= 14);
 		if (timestamps != 0) pass->device->destroy_query_heap(timestamps);
 		pass->device->destroy_resource(readback);
 		pass.reset();

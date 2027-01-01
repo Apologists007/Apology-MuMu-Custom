@@ -95,7 +95,7 @@ technique ApologySmoke
    }
    $mode = if ($Motion) { 'motion' } elseif ($Empty) { 'empty' } elseif ($Extras) { '' } else { 'stock' }
    $test=Start-Process -WindowStyle Hidden -FilePath $testExe -ArgumentList ('"{0}" "{1}" {2}' -f "$stage\ReShade64.dll",$api,$mode) -PassThru -RedirectStandardOutput "$stage\stdout.log" -RedirectStandardError "$stage\stderr.log"
-   $timeout = if ($Motion) { 45000 } else { 22000 }
+   $timeout = if ($Motion) { 65000 } else { 22000 }
    if(!$test.WaitForExit($timeout)){
      Stop-Process -Id $test.Id
      throw "$api smoke timed out. See $stage"

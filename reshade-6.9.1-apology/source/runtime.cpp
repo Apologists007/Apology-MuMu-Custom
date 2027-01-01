@@ -884,6 +884,7 @@ void reshade::runtime::on_reset()
 	destroy_effects();
 	clear_vulkan_effect_variants();
 	_motion_blur.reset();
+	_smaa_rendered_this_frame = false;
 	_vulkan_swapchain_suspended = false;
 	_vulkan_effect_size_changed = false;
 

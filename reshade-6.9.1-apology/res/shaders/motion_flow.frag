@@ -28,8 +28,11 @@ void main() {
     // search, including fractional drift on the last iteration.
     for (float stepPx=2;stepPx>=.5;stepPx*=.5) {
         vec2 origin=offset;
+        // Four axial probes for coarse and subpixel search, eight for
+        // the integer refinement. A clean match needs no fractional search.
+        if (stepPx<1 && best-.003*dot(offset,offset)<.002) break;
         for (int i=0;i<9;i++) {
-            if (i==4) continue;
+            if (i==4 || (stepPx!=1 && i%2==0)) continue;
             vec2 d=origin+stepPx*vec2(i%3-1,i/3-1);
             vec2 q=p+d*px;
             float cost=dot(abs(c-patchY(1,q)),vec4(.2))+.2*abs(mid-dot(textureLod(frames[1],q,0).rgb,Y))+.003*dot(d,d);

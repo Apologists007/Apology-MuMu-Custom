@@ -14,12 +14,14 @@ vec2 area(vec2 p, int axis, vec2 normal, vec2 tangent) {
         vec2 q=p;
         for (int i=0;i<8;i++) {
             vec2 crossing=side==0 ? q : q+d;
-            float a=edge(crossing)[crossAxis];
-            float b=edge(crossing-normal)[crossAxis];
-            if (a+b>0 || edge(q+d)[axis]==0) {
-                endHeight[side]=.5*(a-b);
+            // One bilinear probe tests both sides; read polarity only
+            // at a crossing. Quantize away sub-texel rounding at odd sizes.
+            float mean=round(2*edge(crossing-.5*normal)[crossAxis])*.5;
+            if (mean>0) {
+                endHeight[side]=round(edge(crossing)[crossAxis])-mean;
                 break;
             }
+            if (edge(q+d)[axis]<.5) break;
             q+=d;
             span[side]++;
         }
@@ -40,6 +42,6 @@ void main() {
     vec2 uv=gl_FragCoord.xy*px, x=vec2(px.x,0), y=vec2(0,px.y);
     vec2 e=edge(uv);
     weights=vec4(0);
-    if (e.x>0) weights.rg=area(uv,0,x,y);
-    if (e.y>0) weights.ba=area(uv,1,y,x);
+    if (e.x>.5) weights.rg=area(uv,0,x,y);
+    if (e.y>.5) weights.ba=area(uv,1,y,x);
 }

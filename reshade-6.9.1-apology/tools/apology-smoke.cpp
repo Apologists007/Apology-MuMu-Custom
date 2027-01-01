@@ -437,6 +437,7 @@ static void vulkan(HWND hwnd)
 		for (unsigned int frame = 0; frame < frames; ++frame)
 		{
 			if (!test_motion) frame_input(hwnd, frame);
+			else Sleep(22); // Keep this isolated GPU test paced even on high-refresh displays.
 			uint32_t image_index;
 			VK_REQUIRE(AcquireNextImageKHR(device, swapchain, UINT64_MAX, acquired, VK_NULL_HANDLE, &image_index));
 			const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
