@@ -14,6 +14,7 @@
 #include <QTabBar>
 #include <QTimer>
 #include "cpu_optimization_native.h"
+#include "settings_help.h"
 
 namespace cpuopt {
 
@@ -155,12 +156,14 @@ private:
         mode->setObjectName("CpuOptimizationMode");
         mode->addItems({"Default","Physical Cores","Exclude Core 0","Custom"});
         mode->setCurrentIndex(options.mode);
-        form->addRow(QStringLiteral("Распределение CPU"),mode);
+        form->addRow(QStringLiteral("Распределение CPU"),settings_help::beside(mode,"Распределение CPU",
+            "Default разрешает все потоки, Physical Cores оставляет по одному на ядро, Exclude Core 0 исключает первое ядро, Custom даёт ручной выбор. Сравни один режим с Default при Normal. Следи за пиками загрузки и рывками."));
         auto *priority=new QComboBox(pane);
         priority->setObjectName("CpuOptimizationPriority");
         priority->addItems({"Normal","Above Normal"});
         priority->setCurrentIndex(options.priority==ABOVE_NORMAL_PRIORITY_CLASS?1:0);
-        form->addRow(QStringLiteral("Приоритет HD-Player"),priority);
+        form->addRow(QStringLiteral("Приоритет HD-Player"),settings_help::beside(priority,"Приоритет HD-Player",
+            "Above Normal даёт игре больше времени при конкуренции за CPU. Сравни с Normal на тех же ядрах во время записи. Если страдают звук или запись, верни Normal."));
         layout->addLayout(form);
 
         auto *scroll=new QScrollArea(pane);
@@ -187,6 +190,9 @@ private:
                 button->setObjectName(QStringLiteral("CpuThread%1").arg(cpu));
                 button->setAccessibleName(QStringLiteral("Логический процессор %1").arg(label));
                 row->addWidget(button);
+                row->addWidget(settings_help::button(tile,button->accessibleName(),
+                    QStringLiteral("В Custom галочка разрешает игре поток %1 ядра %2. Измени только его и нажми «Применить». Сравни время кадра и пик CPU. Оставь хотя бы один поток, иначе игра не получит выбранный набор.")
+                        .arg(label).arg(core)));
                 choices.append({cpu,button});
             }
             row->addStretch(1);
@@ -201,7 +207,8 @@ private:
         auto *automatic=new QCheckBox(QStringLiteral("Применять при запуске игрового процесса"),pane);
         automatic->setObjectName("CpuOptimizationAutomatic");
         automatic->setChecked(options.automatic);
-        layout->addWidget(automatic);
+        layout->addLayout(settings_help::beside(automatic,"При запуске",
+            "Повторяет выбранное распределение и приоритет для нового процесса игры. Включи после ручного теста, нажми «Применить», перезапусти игру и сверь статус. При рывках отключи и сохрани снова."));
         auto *status=new QLabel(pane);
         status->setObjectName("CpuOptimizationStatus");
         status->setTextFormat(Qt::PlainText);
@@ -218,8 +225,10 @@ private:
         reset->setObjectName("CpuOptimizationReset");
         reset->setAutoDefault(false);
         buttons->addStretch(1);
-        buttons->addWidget(reset);
-        buttons->addWidget(applyButton);
+        buttons->addLayout(settings_help::beside(reset,"Полный сброс",
+            "Убирает сохранённую настройку CPU и пытается вернуть исходные параметры процесса. Сначала запиши свой набор. Проверь статус и повтори тот же замер FPS."));
+        buttons->addLayout(settings_help::beside(applyButton,"Применить",
+            "Сохраняет выбор и применяет его к найденному HD-Player. Измени один пункт, нажми и сверь статус. Проверь на том же маршруте с включённым временем кадра."));
         layout->addLayout(buttons);
 
         auto draft=std::make_shared<QSet<Logical>>(options.custom);

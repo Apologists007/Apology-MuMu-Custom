@@ -9,6 +9,8 @@ Apology работает поверх совместимого XANTARES x64. Ш�
 | Быстрое меню F6, фокус, навигация и бинды | `src/quickmenu.h`, `src/panel.h` |
 | Запуск Android Training из F6 | `src/quickmenu.h`, сигнал `XantaresHome::launchRequested(QString)` для `com.apology.training` |
 | Лицензия Windows и окно активации | `src/license_ui.h`, `src/plugin.cpp`, `licensing/` |
+| Общие настройки → Звуки, эквалайзер Android | `src/equalizer.h`, `src/plugin.cpp`, `tests/test-native-settings.ps1` |
+| Подсказки F6 и CPU | `src/settings_help.h`, тексты параметров рядом с элементами управления |
 | Apology Sounds (F6), звуковые наборы, XAudio2 и физические события | `src/sounds.h`, `src/sounds_audio.h`, `src/sounds_core.h`, `src/sounds_packs.h`, `soundpacks/`, [формат и проверки](SOUNDS.md) |
 | Чувствительность, DPI и отклик ввода | `src/sensitivity.h`, `src/input_response.h`, `src/input_response_native.h`, `src/density.h` |
 | Прицел, цвета и наложение | `src/crosshair.h`, `src/crosshair_runtime.h`, `src/crosshair_layer.h` |

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include "performance_metrics.h"
+#include "settings_help.h"
 #include "performance_vulkan.h"
 #include "performance_cpu_sensors.h"
 #include "performance_benchmark.h"
@@ -373,6 +374,7 @@ public:
         overlayLayout->setContentsMargins(0,0,0,0);
         tabs->addTab(overlay,QStringLiteral("Оверлей"));
         auto *scroll=new QScrollArea(overlay);
+        scroll->setObjectName("PerformanceOverlayScroll");
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
         scroll->setStyleSheet(QStringLiteral("QScrollArea, QWidget#PerformanceFields {background:transparent;border:0;}"));
@@ -385,46 +387,54 @@ public:
         enabled->setObjectName("PerformanceEnabled");
         enabled->setProperty("apologySwitch", true);
         enabled->setChecked(options.enabled);
-        form->addWidget(enabled,0,0,1,2);
+        form->addLayout(settings_help::beside(enabled,"Оверлей",
+            "Показывает выбранные показатели поверх игры. Включи только FPS, сохрани и закрой F6. Сравни время кадра с выключенным оверлеем, затем добавляй датчики по одному."),0,0,1,2);
 
         auto *bind=new PhraseBindButton(options.shortcut.toString(QKeySequence::PortableText),true,capture,fields,false);
         bind->setObjectName("PerformanceBind");
         bind->setToolTip(QStringLiteral("Нажми на поле и затем на клавишу. Backspace очищает бинд."));
         form->addWidget(new QLabel(QStringLiteral("Бинд оверлея"),fields),0,2);
-        form->addWidget(bind,0,3);
+        form->addLayout(settings_help::beside(bind,"Бинд оверлея",
+            "Показывает и скрывает статистику без F6. Назначь свободную клавишу и проверь её в игре после сохранения. Избегай совпадений с записью и замером."),0,3);
 
         auto *corner=new QComboBox(fields);
         corner->addItems({QStringLiteral("Слева сверху"),QStringLiteral("Справа сверху"),
                           QStringLiteral("Слева снизу"),QStringLiteral("Справа снизу")});
         corner->setCurrentIndex(options.corner);
         form->addWidget(new QLabel(QStringLiteral("Расположение"),fields),1,0);
-        form->addWidget(corner,1,1);
+        form->addLayout(settings_help::beside(corner,"Расположение",
+            "Переносит статистику в выбранный угол. Сравни два угла при одном размере текста и проверь, что карта и счёт видны."),1,1);
         auto *interval=new QSpinBox(fields);
         interval->setRange(500,5000);
         interval->setSingleStep(250);
         interval->setSuffix(QStringLiteral(" мс"));
         interval->setValue(options.interval);
         form->addWidget(new QLabel(QStringLiteral("Обновление"),fields),1,2);
-        form->addWidget(interval,1,3);
+        form->addLayout(settings_help::beside(interval,"Обновление",
+            "Меньший интервал быстрее показывает изменения, но чаще опрашивает датчики. Сравни 500 и 1000 мс с тем же набором метрик. Следи за нагрузкой CPU и рывками."),1,3);
 
         auto *size=new QSpinBox(fields);
         size->setRange(9,28);
         size->setValue(options.size);
         form->addWidget(new QLabel(QStringLiteral("Размер текста"),fields),2,0);
-        form->addWidget(size,2,1);
+        form->addLayout(settings_help::beside(size,"Размер текста",
+            "Увеличивает цифры и занимаемое место. Проверь один шаг в игре с тем же фоном. Подбери угол, где текст не закрывает интерфейс."),2,1);
         auto *alpha=new QSpinBox(fields);
         alpha->setRange(0,100);
         alpha->setSuffix("%");
         alpha->setValue(options.opacity);
         form->addWidget(new QLabel(QStringLiteral("Непрозрачность фона"),fields),2,2);
-        form->addWidget(alpha,2,3);
+        form->addLayout(settings_help::beside(alpha,"Непрозрачность фона",
+            "Чем выше процент, тем плотнее подложка. Сравни на светлой стене с тем же цветом цифр. Убедись, что под оверлеем видно игру."),2,3);
 
         auto *color=new QPushButton(QStringLiteral("Цвет текста"),fields);
         color->setAutoDefault(false);
         auto *stock=new QPushButton(QStringLiteral("Отключить штатный FPS"),fields);
         stock->setAutoDefault(false);
-        form->addWidget(color,3,0,1,2);
-        form->addWidget(stock,3,2,1,2);
+        form->addLayout(settings_help::beside(color,"Цвет текста",
+            "Меняет цвет показателей. Проверь один оттенок на светлой и тёмной сценах при отключённых RGB-акцентах, затем подстрой непрозрачность фона."),3,0,1,2);
+        form->addLayout(settings_help::beside(stock,"Штатный FPS",
+            "Убирает встроенный счётчик, если рядом уже есть FPS Apology. Включи FPS рендера, нажми кнопку и проверь, что остался один счётчик."),3,2,1,2);
         auto selectedColor=std::make_shared<QColor>(options.color);
         connect(color,&QPushButton::clicked,fields,[fields,selectedColor,color] {
             const QColor picked=QColorDialog::getColor(*selectedColor,fields,QStringLiteral("Цвет текста"),
@@ -435,8 +445,30 @@ public:
         });
         auto *rgb=new QCheckBox(QStringLiteral("RGB-акценты из темы Apology"),fields);
         rgb->setChecked(options.rgb);
-        form->addWidget(rgb,4,0,1,4);
+        form->addLayout(settings_help::beside(rgb,"RGB-акценты",
+            "Использует переливы текущей темы. Включи их при неизменной подложке и проверь, читаются ли цифры на всех оттенках. Если отвлекают, оставь постоянный цвет."),4,0,1,4);
         std::array<QCheckBox *,Count> flags{};
+        static constexpr const char *metricHelp[]{
+            "Частота кадров игрового рендера. Переключается сразу. Сравни один маршрут до и после эффекта вместе с интервалом кадра. Генерацию оцени отдельно.",
+            "Общая занятость процессора. Закрой одно фоновое приложение и повтори замер. Смотри также пик CPU, среднее может скрывать перегрузку одного потока.",
+            "Занятость видеокарты. Отключи один эффект и сравни с FPS. Если видеокарта загружена почти полностью, проверь также время генерации.",
+            "Общая температура процессора. Сравни начало и конец длинного прогона с одним лимитом FPS. Следи одновременно за частотой и троттлингом.",
+            "Нагрев видеокарты. Сравни два одинаковых прогона с одним изменением эффекта. Смотри на частоту и признаки троттлинга после прогрева.",
+            "Показывает рабочую частоту CPU. Сравни одинаковую сцену сразу и после прогрева. Падение оцени вместе с нагрузкой и температурой.",
+            "Частота видеокарты. Измени один эффект и повтори сцену. Сопоставь с загрузкой GPU и нагревом, на малой нагрузке частота может снижаться.",
+            "Потребляемая процессором мощность. Сравни один и тот же маршрут с лимитом FPS и без него. Проверь температуру после прогрева.",
+            "Мощность видеокарты. Отключи только генерацию и сравни ватты вместе с FPS. Проверь, стоит ли прирост плавности дополнительного нагрева.",
+            "Занятая оперативная память системы. Сравни до и после запуска игры. При нехватке закрой одно приложение и проверь интервалы кадров.",
+            "Занятая видеопамять. Снизь только разрешение и повтори маршрут. Сверь с рывками и загрузкой GPU при смене сцены.",
+            "Среднее время между исходными кадрами в мс. Включи один эффект при том же лимите и сравни с FPS. Короткие скачки лучше искать в покадровом замере.",
+            "",
+            "Загрузка самого занятого логического процессора. Поменяй только распределение CPU и сравни с общей загрузкой. Пики вместе с рывками указывают на возможное узкое место.",
+            "Частота обновления текущего дисплея. Проверь после смены режима экрана при одном лимите. Сопоставь с FPS вывода Vulkan, они могут различаться.",
+            "Показывает ограничение скорости CPU из-за нагрева. Проверь после длинного прогона, затем снизь только лимит FPS. Сравни температуру и частоту.",
+            "Показывает ограничение скорости GPU из-за нагрева. После прогрева выключи один эффект и повтори тест. Сверь с частотой и температурой GPU.",
+            "Самое горячее ядро CPU. Сравни два режима распределения при равном приоритете. Проверь вместе с температурой CPU Package и пиком нагрузки.",
+        };
+        static_assert(std::size(metricHelp)==Count);
         int entry=0;
         for (int i=0;i<Count;++i) {
             if (i==ReservedMetric) continue;
@@ -453,7 +485,7 @@ public:
             else if (i==FrameTime)
                 flag->setToolTip(QStringLiteral("Нужен счётчик кадров поддерживаемой версии игрового рендерера."));
             flags[i]=flag;
-            form->addWidget(flag,5+entry/2,2*(entry%2),1,2);
+            form->addLayout(settings_help::beside(flag,flag->text(),metricHelp[i]),5+entry/2,2*(entry%2),1,2);
             ++entry;
         }
         auto *availability=new QLabel(lastCpuStatus.isEmpty()?sensorReason():lastCpuStatus,fields);
@@ -472,7 +504,8 @@ public:
         auto *status=new QLabel(pane);
         status->setWordWrap(true);
         status->setTextFormat(Qt::PlainText);
-        footer->addWidget(save);
+        footer->addLayout(settings_help::beside(save,"Сохранить оверлей",
+            "Применяет выбранные метрики, внешний вид и клавишу. Сохрани одну правку и проверь после закрытия F6. Галочка FPS рендера действует сразу."));
         footer->addWidget(status,1);
         overlayLayout->addLayout(footer);
         connect(stock,&QPushButton::clicked,pane,[hideStock,status] {status->setText(hideStock());});
@@ -514,19 +547,23 @@ public:
         auto *length=new QComboBox(bench);
         for (int value:{30,60,120,0}) length->addItem(value?QString::number(value)+QStringLiteral(" сек"):QStringLiteral("Вручную (до 60 мин)"),value);
         length->setCurrentIndex(length->findData(duration));
-        controls->addWidget(length);
+        controls->addLayout(settings_help::beside(length,"Длительность",
+            "Задаёт время замера. Начни с 60 секунд и пройди одинаковый маршрут. Для ручного режима используй один и тот же ориентир финиша и бинд."));
         auto *benchBind=new PhraseBindButton(benchmarkBind.toString(QKeySequence::PortableText),true,capture,bench,false);
         benchBind->setObjectName("BenchmarkBind");
-        controls->addWidget(benchBind);
+        controls->addLayout(settings_help::beside(benchBind,"Бинд замера",
+            "Запускает и останавливает замер с закрытым F6. Сохрани отдельную клавишу и проверь на коротком тесте. Не совмещай с записью."));
         auto *saveBind=new QPushButton(QStringLiteral("Сохранить бинд / время"),bench);
         saveBind->setAutoDefault(false);
-        controls->addWidget(saveBind);
+        controls->addLayout(settings_help::beside(saveBind,"Сохранить бинд и время",
+            "Запоминает клавишу и длительность для следующих прогонов. Открой F6 заново и проверь одно изменение перед сравнением A и B."));
         benchLayout->addLayout(controls);
         benchmarkButton=new QPushButton(benchmarking?QStringLiteral("Остановить"):QStringLiteral("Начать замер"),bench);
         benchmarkButton->setObjectName("BenchmarkToggle");
         benchmarkButton->setAutoDefault(false);
         benchmarkButton->setEnabled(!ending);
-        benchLayout->addWidget(benchmarkButton);
+        benchLayout->addLayout(settings_help::beside(benchmarkButton,"Замер FPS",
+            "Начинает или завершает измерение. После старта закрой F6 и повтори маршрут с одним изменением. Сравни данные в истории. Без PresentMon отдельные рывки могут затеряться."));
         benchmarkStatus=new QLabel(lastMessage,bench);
         benchmarkStatus->setWordWrap(true);
         benchmarkStatus->setTextFormat(Qt::PlainText);

@@ -153,6 +153,30 @@ int main(int argc, char **argv) {
             if (tabs->currentWidget()->width() > menu.width() || tabs->currentWidget()->height() > menu.height())
                 return 10;
             if (compact->currentIndex()!=index) return 36;
+            auto *tip=menu.findChild<QToolButton *>("ApologyHelp",Qt::FindDirectChildrenOnly);
+            if (!tip || tip->isVisible()!=compact->isVisible() ||
+                tip->accessibleDescription()!=settings_help::section(tabs->tabText(index)) ||
+                tip->accessibleDescription().isEmpty()) return 39;
+            if (compact->isVisible()) {
+                tip->click();
+                if (!QToolTip::text().contains(tabs->tabText(index))) return 42;
+                QToolTip::hideText();
+            }
+            if (index==0 && size.width()==1280) {
+                auto *more=menu.findChild<QPushButton *>("QuickAdvanced");
+                more->click();
+                app.processEvents();
+                if (!render(menu,"response")) return 40;
+                more->click();
+            }
+            if (index==3 && size.width()==1280) {
+                auto *performanceTabs=tabs->currentWidget()->findChild<QTabWidget *>();
+                for (int i=1;i<performanceTabs->count();++i) {
+                    performanceTabs->setCurrentIndex(i);
+                    if (!render(menu,QStringLiteral("performance-%1").arg(i))) return 41;
+                }
+                performanceTabs->setCurrentIndex(0);
+            }
             if (index==2) {
                 auto *save=menu.findChild<QPushButton *>("QuickPhraseSave");
                 auto *bind=menu.findChild<QPushButton *>("QuickPhraseBind0_0");

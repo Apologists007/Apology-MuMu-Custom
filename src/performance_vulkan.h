@@ -1,6 +1,7 @@
 #pragma once
 #include <QAbstractItemView>
 #include <QComboBox>
+#include "settings_help.h"
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -56,7 +57,16 @@ inline QWidget *vulkanControls(QWidget *parent,std::function<DWORD()> renderer) 
     amount->setBuddy(strength);
     grid->addWidget(strength,2,1);
     field(3,QStringLiteral("Motion Blur"),motion);
-    grid->addWidget(status,4,0,1,2);
+    grid->addWidget(settings_help::button(panel,"Графика Vulkan",
+        "Чёткое движение подчёркивает детали при повороте, стабильная картинка сглаживает мерцание. Сравни каждый режим с выключенным на тонких линиях без смешивания и размытия. Проверь шлейфы и время кадра."),0,2);
+    grid->addWidget(settings_help::button(panel,"Смешивание кадров",
+        "Добавляет часть предыдущего кадра. Поворот может выглядеть мягче, а контуры двоиться. Сравни с выключенным на 15%. Временное сглаживание и Motion Blur при этом приостанавливаются."),1,2);
+    auto *strengthHelp=settings_help::button(panel,"Сила смешивания",
+        "Повышает вклад прошлого кадра. При включённом смешивании сравни 15% и 30% на одной скорости. Если за целью тянется след или хуже читается прицел, снизь значение.");
+    grid->addWidget(strengthHelp,2,2);
+    grid->addWidget(settings_help::button(panel,"Motion Blur",
+        "Размывает изображение вдоль движения. Отключи смешивание и сравни слабый уровень с выключенным при одинаковом FPS. Проверь читаемость целей и нагрузку GPU."),3,2);
+    grid->addWidget(status,4,0,1,3);
 
     const auto refresh=[=] {
         apology_motion::control session(renderer());
@@ -73,6 +83,7 @@ inline QWidget *vulkanControls(QWidget *parent,std::function<DWORD()> renderer) 
         blend->setText(s.blend ? QStringLiteral("Вкл.") : QStringLiteral("Выкл."));
         amount->setVisible(s.blend);
         strength->setVisible(s.blend);
+        strengthHelp->setVisible(s.blend);
         if (!strength->isSliderDown()) strength->setValue(s.strength);
         amount->setText(QStringLiteral("Сила · %1%").arg(s.strength));
         QString message;

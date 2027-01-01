@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QComboBox>
+#include "settings_help.h"
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -128,11 +129,18 @@ public:
         auto *select=new QHBoxLayout;
         first=new QComboBox(this);second=new QComboBox(this);
         first->setMinimumWidth(120);second->setMinimumWidth(120);
-        select->addWidget(first,1);select->addWidget(second,1);
+        select->addLayout(settings_help::beside(first,"Замер A",
+            "Базовый прогон для графика и сравнения. Выбери маршрут без нового эффекта, проверь условия и подбери B той же длительности."),1);
+        select->addLayout(settings_help::beside(second,"Замер B",
+            "Второй прогон для разницы с A. Выбери тест с одним изменением. Сверь разрешение и лимит FPS в условиях, иначе разницу трудно объяснить."),1);
         auto *rename=new QPushButton(QStringLiteral("Переименовать"),this);
         auto *remove=new QPushButton(QStringLiteral("Удалить"),this);
         rename->setAutoDefault(false);remove->setAutoDefault(false);
-        select->addWidget(rename);select->addWidget(remove);layout->addLayout(select);
+        select->addLayout(settings_help::beside(rename,"Переименовать",
+            "Меняет имя замера A. Укажи проверяемый эффект и уровень, чтобы найти его в паре с исходным тестом. Результаты сохранятся."));
+        select->addLayout(settings_help::beside(remove,"Удалить",
+            "Удаляет выбранный замер A из истории. Проверь название и условия. Оставь исходный прогон для сравнения с B."));
+        layout->addLayout(select);
         status=new QLabel(this);status->setWordWrap(true);status->setTextFormat(Qt::PlainText);
         layout->addWidget(status);
         auto *tabs=new QTabWidget(this);layout->addWidget(tabs,1);
@@ -147,7 +155,9 @@ public:
         series=new QComboBox(charts);
         for (Metric metric:{Fps,FrameTime,CpuTemp,GpuTemp,CpuLoad,GpuLoad})
             series->addItem(QString::fromUtf8(settingsLabels[metric]),int(metric));
-        chartLayout->addWidget(series);graph=new Graph(charts);chartLayout->addWidget(graph,1);
+        chartLayout->addLayout(settings_help::beside(series,"График A",
+            "Показывает одну метрику по времени. Найди провал FPS, затем выбери нагрузку или температуру и проверь тот же момент. Сравни с B в таблице."));
+        graph=new Graph(charts);chartLayout->addWidget(graph,1);
         tabs->addTab(charts,QStringLiteral("Графики A"));
         config=new QPlainTextEdit(tabs);config->setReadOnly(true);
         tabs->addTab(config,QStringLiteral("Условия"));

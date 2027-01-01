@@ -11,6 +11,11 @@ using namespace input_response;
 
 static int checkNativeTimings() {
     const auto path=qEnvironmentVariable("APOLOGY_TEST_RENDERER").toStdWString();
+    QFile exe(QString::fromStdWString(path));
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!exe.open(QIODevice::ReadOnly) || !hash.addData(&exe) ||
+        !Engine::supportedHash(hash.result().toHex()) || Engine::supportedHash(QByteArray(64,'0'))) return 13;
+    exe.close();
     const cpuopt::Handle file(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr));
     if (!file) return 1;
     const cpuopt::Handle mapping(CreateFileMappingW(file.get(),nullptr,PAGE_READONLY|SEC_IMAGE,0,0,nullptr));
@@ -87,6 +92,14 @@ static int checkPane() {
     y->setValue(.94);
     quick.flushSensitivity();
     if (adjustments!=1 || !applied.matches({.321,.91,.94}) || reopened.current().mode!=Default) return 28;
+    quick.findChild<QPushButton *>("QuickProfileSave")->click();
+    Controller profiles(config);
+    auto saved=profiles.profile(0);
+    if (!saved || !saved->axes.matches(applied) || saved->response.mode!=Default ||
+        !(saved->response.custom==Timings{19,11}) || profiles.profile(1)) return 35;
+    s->setValue(.7);
+    quick.findChild<QPushButton *>("QuickProfileLoad")->click();
+    if (s->value()!=.321 || x->value()!=.91 || y->value()!=.94) return 36;
     quick.findChild<QPushButton *>("QuickRestoreOriginalSensitivity")->click();
     if (s->value()!=.313 || x->value()!=.8 || y->value()!=.8) return 29;
     auto *line=s->findChild<QLineEdit *>();

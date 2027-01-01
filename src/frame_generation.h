@@ -3,6 +3,7 @@
 #include "../reshade-6.9.1-apology/source/vulkan/apology_frame_generation_control.hpp"
 #include "crosshair_layer.h"
 #include "profile_path.h"
+#include "settings_help.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -134,7 +135,8 @@ namespace apology_fg
             modeBox->addItem(QStringLiteral("Unlimited ×2"), int(mode::unlimited));
             modeLabel->setBuddy(modeBox);
             layout->addWidget(modeLabel);
-            layout->addWidget(modeBox);
+            layout->addLayout(settings_help::beside(modeBox,"Режим генерации",
+                "Между исходными кадрами появляются расчётные. Авто учитывает время до обновления экрана, Smooth выравнивает ритм, Low Latency бережёт отклик, ×2 пытается удвоить FPS. Сравни с выключенным при одном лимите. Следи за задержкой и искажением контуров."));
 
             auto *limits = new QHBoxLayout;
             preset = new QComboBox(this);
@@ -151,8 +153,10 @@ namespace apology_fg
             limit->setSuffix(QStringLiteral(" FPS"));
             limit->setKeyboardTracking(false);
             limits->addWidget(new QLabel(QStringLiteral("Лимит исходных"), this));
-            limits->addWidget(preset, 1);
-            limits->addWidget(limit);
+            limits->addLayout(settings_help::beside(preset,"Лимит исходных",
+                "Готовая пара задаёт предел исходных FPS и ожидаемый вывод. В Smooth начни с половины герцовки экрана, сравни с работой без лимита. Проверь пропуски и отклик."),1);
+            limits->addLayout(settings_help::beside(limit,"Свой лимит",
+                "Задаёт точный предел до генерации. Уменьши его на 10 FPS при том же режиме и сравни интервалы Present. Слишком низкий предел замедлит обновление игры даже при плавном выводе."));
             layout->addLayout(limits);
 
             help = new QLabel(this);
@@ -173,11 +177,20 @@ namespace apology_fg
                 {hud_gpu, QStringLiteral("Время FG на GPU")},
                 {hud_intervals, QStringLiteral("Интервалы Present")},
             }};
+            const char *tips[]{
+                "Считает реальные кадры до генерации. При том же лимите включи FG и сравни с выводом. Падение исходных FPS может ухудшить отклик.",
+                "Считает добавленные кадры. Включи Авто при том же лимите, сопоставь с исходными FPS и проверь контуры на повороте.",
+                "Показывает частоту подачи кадров Vulkan. Сравни с выключенной генерацией и частотой экрана. Лишние кадры дисплей может не показать.",
+                "Показывает, когда генерация пропустила кадр. Снизь только лимит исходных и сравни со временем FG на GPU.",
+                "Время работы видеокарты над дополнительным кадром. Сравни два режима на одной сцене. Рост вместе с пропусками указывает на нехватку времени.",
+                "Показывает интервалы между подачами кадров. Сравни Smooth с Авто на одном повороте при равном лимите. Скачки могут ощущаться даже при высоком FPS."
+            };
+            static_assert(std::size(tips)==std::tuple_size_v<decltype(fields)>);
             for (size_t i = 0; i < fields.size(); ++i) {
                 const auto &[bit, caption] = fields[i];
                 auto *check = new QCheckBox(caption, this);
                 check->setChecked((hud & bit) != 0);
-                metrics->addWidget(check, int(i / 2), int(i % 2));
+                metrics->addLayout(settings_help::beside(check,caption,tips[i]),int(i / 2),int(i % 2));
                 connect(check, &QCheckBox::toggled, this, [this, check, bit](bool enabled) {
                     const auto next = enabled ? this->hud | bit : this->hud & ~bit;
                     if (this->save_hud(next))

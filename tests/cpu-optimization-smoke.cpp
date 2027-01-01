@@ -104,11 +104,18 @@ static int test() {
     Controller controller;
     QEvent show(QEvent::Show);
     controller.handle(&frame,&show);
+    QCoreApplication::processEvents();
+    if (frame.findChild<QWidget *>("ApologyCpuOptimization")) return 22;
+    controller.setLicensed(true);
+    controller.handle(&frame,&show);
     controller.handle(&frame,&show);
     QCoreApplication::processEvents();
     auto *button=frame.findChild<QPushButton *>("SettingsNavCpuOptimization");
     auto *cpuPage=frame.findChild<QWidget *>("ApologyCpuOptimization");
     if (!button || !cpuPage || pages->count()!=3 || navigationItems->indexOf(button)!=1) return 17;
+    auto hints=cpuPage->findChildren<QToolButton *>("ApologyHelp");
+    if (hints.size()!=topology.all().size()+5) return 23;
+    for (auto *hint:hints) if (hint->text()!="?" || hint->accessibleDescription().isEmpty()) return 24;
     button->click();
     if (pages->currentWidget()!=cpuPage || !footer->isHidden()) return 18;
     const auto mode=cpuPage->findChild<QComboBox *>("CpuOptimizationMode");

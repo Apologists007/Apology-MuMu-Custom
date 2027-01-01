@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QFontDatabase>
 #include <QScrollBar>
 #include <QEventLoop>
 #include <QStandardPaths>
@@ -20,6 +21,11 @@ static void waitFor(int ms) {
 int main(int argc,char **argv) {
     QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc,argv);
+    // Match the real menu instead of the offscreen platform's empty font database.
+    const QDir fonts(qEnvironmentVariable("WINDIR") + "/Fonts");
+    for (const auto *file : {"segoeui.ttf", "segoeuib.ttf"})
+        if (QFontDatabase::addApplicationFont(fonts.filePath(QString::fromLatin1(file))) < 0) return 47;
+    app.setFont(QFont("Segoe UI",9));
     using namespace performance;
     if (!(ApologyHotkey::keyboard(bindSequence("Win+Ctrl+Num3"),true)==ApologyHotkey{VK_NUMPAD3,MOD_WIN|MOD_CONTROL}) ||
         !(ApologyHotkey::keyboard(bindSequence("Ctrl+3"),true)==ApologyHotkey{'3',MOD_CONTROL}) ||
@@ -120,6 +126,13 @@ int main(int argc,char **argv) {
     }
     auto *performanceTabs=pane->findChild<QTabWidget *>();
     if (!performanceTabs || performanceTabs->count()!=5 || !pane->findChild<QPushButton *>("BenchmarkToggle")) return 18;
+    const int expectedHints[]={4,27,4,5,9};
+    for (int i=0;i<5;++i) {
+        const auto hints=performanceTabs->widget(i)->findChildren<QToolButton *>("ApologyHelp");
+        if (hints.size()!=expectedHints[i]) return 41+i;
+        for (auto *hint:hints)
+            if (hint->text()!="?" || hint->accessibleDescription().size()<40) return 46;
+    }
     performanceTabs->setCurrentIndex(1);
     auto *fg=pane->findChild<QWidget *>("PerformanceFrameGeneration");
     auto *fgMode=fg?fg->findChild<QComboBox *>("PerformanceFrameGenerationMode"):nullptr;
@@ -196,12 +209,16 @@ int main(int argc,char **argv) {
     if (scroll && scroll->widget()) QTextStream(stderr)<<"Performance scroll "<<scroll->width()<<"x"<<scroll->height()
         <<" content "<<scroll->widget()->width()<<"x"<<scroll->widget()->height()
         <<" max "<<scroll->horizontalScrollBar()->maximum()<<"/"<<scroll->verticalScrollBar()->maximum()<<Qt::endl;
-    if (!scroll || !scroll->widget() || scroll->verticalScrollBar()->maximum()<=0 ||
-        scroll->horizontalScrollBar()->maximum()>0) return 36;
-    scroll->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMaximum);
-    if (scroll->verticalScrollBar()->value()<=0) return 37;
-    scroll->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMinimum);
-    if (scroll->verticalScrollBar()->value()!=0) return 38;
+    // Overlay fields scroll independently of the fixed save button.
+    auto *fields=scroll->findChild<QScrollArea *>("PerformanceOverlayScroll");
+    if (fields) QTextStream(stderr)<<"Overlay fields "<<fields->width()<<"x"<<fields->height()
+        <<" max "<<fields->horizontalScrollBar()->maximum()<<"/"<<fields->verticalScrollBar()->maximum()<<Qt::endl;
+    if (!fields || !fields->widget() || fields->verticalScrollBar()->maximum()<=0 ||
+        scroll->horizontalScrollBar()->maximum()>0 || fields->horizontalScrollBar()->maximum()>0) return 36;
+    fields->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMaximum);
+    if (fields->verticalScrollBar()->value()<=0) return 37;
+    fields->verticalScrollBar()->triggerAction(QAbstractSlider::SliderToMinimum);
+    if (fields->verticalScrollBar()->value()!=0) return 38;
     quick.resize(580,300);
     app.processEvents();
     app.processEvents();

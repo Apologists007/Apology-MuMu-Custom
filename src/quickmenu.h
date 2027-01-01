@@ -1,6 +1,7 @@
 #pragma once
 
 #include "defaults_path.h"
+#include "settings_help.h"
 
 #include <QAbstractNativeEventFilter>
 #include <QButtonGroup>
@@ -153,6 +154,13 @@ public:
         compact->setObjectName("QuickSection");
         compact->setAccessibleName(QStringLiteral("Раздел настроек"));
         header->insertWidget(1,compact,1);
+        auto *compactHelp=settings_help::button(this,{},{});
+        header->insertWidget(2,compactHelp);
+        connect(compact,&QComboBox::currentTextChanged,compactHelp,[compactHelp](const QString &name) {
+            settings_help::describe(compactHelp,name,settings_help::section(name));
+        });
+        compactIcon=compactHelp;
+        compactHelp->hide();
         compact->hide();
         titleLabel=title;
         shortcutLabel=bindLabel;
@@ -261,7 +269,7 @@ public:
             });
         }
         senseLayout->addLayout(presets);
-        auto *advanced=new QPushButton(QStringLiteral("Дополнительно  ·  Отклик и DPI"),sense);
+        auto *advanced=new QPushButton(QStringLiteral("Отклик, наборы A/B/C и DPI"),sense);
         advanced->setCheckable(true);
         advanced->setMinimumHeight(34);
         advanced->setObjectName("QuickAdvanced");
@@ -273,14 +281,17 @@ public:
         if (response) {
             detailLayout->addWidget(new input_response::Pane(details,*response,[this,original] {
                 return restoreOriginalSensitivity(original);
-            }));
+            },[this] {
+                for (auto *field:inputs) field->interpretText();
+                return SensitivityValues{inputs[0]->value(),inputs[1]->value(),inputs[2]->value()};
+            },[this](const SensitivityValues &saved) {return restoreOriginalSensitivity(saved);}));
         }
         detailLayout->addWidget(new AndroidDensityRow(details));
         details->hide();
         senseLayout->addWidget(details);
         connect(advanced,&QPushButton::toggled,details,[details,advanced,senseScroll](bool expanded) {
             details->setVisible(expanded);
-            advanced->setText(expanded ? QStringLiteral("Скрыть отклик и DPI") : QStringLiteral("Дополнительно  ·  Отклик и DPI"));
+            advanced->setText(expanded ? QStringLiteral("Скрыть отклик, наборы и DPI") : QStringLiteral("Отклик, наборы A/B/C и DPI"));
             if (expanded) QTimer::singleShot(0,details,[senseScroll,details] {senseScroll->ensureWidgetVisible(details);});
         });
         senseLayout->addStretch();
@@ -373,7 +384,7 @@ public:
             button->setMinimumSize(164,38);
             button->setCursor(Qt::PointingHandCursor);
             group->addButton(button,i);
-            links->addWidget(button);
+            links->addLayout(settings_help::beside(button,name,settings_help::section(name)));
         }
         links->addStretch();
         group->button(0)->setChecked(true);
@@ -435,6 +446,7 @@ protected:
         const bool compactMode=width()<800 || height()<450;
         navigation->setVisible(!compactMode);
         compact->setVisible(compactMode);
+        compactIcon->setVisible(compactMode);
         titleLabel->setVisible(!compactMode);
         shortcutLabel->setVisible(!compactMode);
     }
@@ -476,6 +488,7 @@ protected:
     }
 
 private:
+    QToolButton *compactIcon=nullptr;
     ApplySensitivity applySensitivity;
     ApologyPalette colors;
     WallpaperSource image;

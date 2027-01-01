@@ -11,6 +11,7 @@
 
 #include "panel.h"
 #include "sensitivity.h"
+#include "equalizer.h"
 #include "standoff_defaults.h"
 #include "android_setup.h"
 #include "appearance.h"
@@ -54,6 +55,9 @@ public:
 
     bool eventFilter(QObject *target, QEvent *event) override {
         if (!coreAllowed()) return false;
+        if (target->isWidgetType() && (event->type()==QEvent::Show || event->type()==QEvent::Hide ||
+            event->type()==QEvent::MouseButtonRelease || event->type()==QEvent::KeyRelease ||
+            event->type()==QEvent::Wheel)) audio.handle(static_cast<QWidget *>(target),event->type());
         if (target->isWidgetType() && (event->type()==QEvent::Show || event->type()==QEvent::Hide))
             cpu.handle(static_cast<QWidget *>(target),event);
         if (target->isWidgetType() && crosshair.filterPaint(static_cast<QWidget *>(target),event)) return true;
@@ -112,6 +116,7 @@ public:
 private:
     ApologyLicense &license;
     ApologyAppearance &appearance;
+    equalizer::Controller audio;
     CrosshairRuntime crosshair;
     QuickMenuController quick;
     cpuopt::Controller cpu;

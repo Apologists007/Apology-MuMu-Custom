@@ -135,16 +135,22 @@ public:
         if (running()) return memory().supported();
         process=cpuopt::Handle();
         overrides=TimingOverride();
+        failure=QStringLiteral("Не найден единственный игровой процесс HD-Player.");
         const DWORD pid=cpuopt::findGameProcess();
         if (!pid) return false;
         cpuopt::Handle candidate(OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|PROCESS_VM_WRITE|
                                               PROCESS_VM_OPERATION|SYNCHRONIZE,FALSE,pid));
-        if (!candidate) return false;
+        if (!candidate) {
+            failure=QStringLiteral("Нет доступа к HD-Player. Проверь права клиента и игры.");
+            return false;
+        }
+        failure=QStringLiteral("Не удалось проверить сборку HD-Player. Тайминги не изменены.");
         const cpuopt::Handle modules(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,pid));
         MODULEENTRY32W module{};
         module.dwSize=sizeof(module);
         if (!modules || !Module32FirstW(modules.get(),&module) || _wcsicmp(module.szModule,L"HD-Player.exe") ||
             !supportedImage(QString::fromWCharArray(module.szExePath))) return false;
+        failure=QStringLiteral("Разметка таймингов HD-Player не совпала.");
         image=reinterpret_cast<quintptr>(module.modBaseAddr);
         if (!TimingMemory(candidate.get(),image).supported()) return false;
         process=std::move(candidate);
@@ -165,14 +171,23 @@ public:
         return overrides.restore(memory());
     }
 
+    QString error() const {return failure;}
+
+    static bool supportedHash(const QByteArray &digest) {
+        // Both builds have the same setters and effective int32 fields.
+        return digest=="85e020594419168ce9e9e453c834b7301e4c8b8df9e9eaaa2a713ccf64dd3b80" ||
+               digest=="88e9aee0fcf33469e4785a7d17e2a58f2aa37e14fc8bebf121e4eb047408b3ef";
+    }
+
 private:
+    QString failure;
     static bool supportedImage(const QString &path) {
         const QString expected=QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("HD-Player.exe");
         if (QDir::fromNativeSeparators(path).compare(expected,Qt::CaseInsensitive)!=0) return false;
         QFile file(path);
         QCryptographicHash hash(QCryptographicHash::Sha256);
         return file.open(QIODevice::ReadOnly) && hash.addData(&file) &&
-            hash.result().toHex()=="85e020594419168ce9e9e453c834b7301e4c8b8df9e9eaaa2a713ccf64dd3b80";
+            supportedHash(hash.result().toHex());
     }
 
     cpuopt::Handle process;
