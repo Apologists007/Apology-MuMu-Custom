@@ -19,6 +19,7 @@
 #include "cpu_optimization.h"
 #include "crosshair_runtime.h"
 #include "license_ui.h"
+#include "update_center.h"
 #include "diagnostic_trace.h"
 
 class ResolutionEvents final : public QObject {
@@ -124,7 +125,7 @@ private:
 
 class LicenseEvents final : public QObject {
 public:
-    LicenseEvents() : appearance(this), license(this) {
+    LicenseEvents() : appearance(this), license(this), updates(this) {
         license.changed=[this] {
             if (!core && license.allows(ApologyLicense::Feature::core)) {
                 initializeStandoffControls();
@@ -140,6 +141,8 @@ public:
             } else if (core) {
                 core->applyRights();
             }
+            if (mainWindow && license.allows(ApologyLicense::Feature::core))
+                updates.checkAtStartup(mainWindow);
         };
     }
 
@@ -158,45 +161,42 @@ public:
         auto *widget=static_cast<QWidget *>(target);
         if (appearance.handle(widget,event)) return true;
         if (event->type()!=QEvent::Show) return false;
-        if (widget->objectName()=="XantaresTitleBar" || widget->objectName()=="BindsSettingsPage") {
+        const auto id=widget->objectName();
+        if (id=="OriginalSettingsFrame" || id=="XantaresSettingsOverlay") {
+            const QPointer<QWidget> safe(widget);
+            QTimer::singleShot(0,this,[this,safe] {
+                if (safe) updates.attachPage(safe,[this](QWidget *owner) { license.show(owner); });
+            });
+        }
+        if (id=="XantaresTitleBar" || id=="BindsSettingsPage") {
             const QPointer<QWidget> safe(widget);
             QTimer::singleShot(0,this,[this,safe] {
                 if (!safe) return;
-                auto *container=safe.data();
-                if (container->objectName()=="BindsSettingsPage")
-                    container=container->findChild<QWidget *>("settingsContent");
-                if (!container || !container->layout() || container->findChild<QPushButton *>("ApologyLicenseButton"))
+                if (safe->objectName()=="XantaresTitleBar") {
+                    if (!safe->layout() || safe->findChild<QPushButton *>("ApologyLicenseButton")) return;
+                    auto *button=new QPushButton(QStringLiteral("Лицензия Apology"),safe);
+                    button->setObjectName("ApologyLicenseButton");
+                    button->setAutoDefault(false);
+                    safe->layout()->addWidget(button);
+                    connect(button,&QPushButton::clicked,this,[this,button] { license.show(button->window()); });
                     return;
-                auto *button=new QPushButton(QStringLiteral("Лицензия Apology"),container);
-                button->setObjectName("ApologyLicenseButton");
-                button->setAutoDefault(false);
-                container->layout()->addWidget(button);
-                connect(button,&QPushButton::clicked,this,[this,button] { license.show(button->window()); });
-                const QDir client(QCoreApplication::applicationDirPath());
-                const auto launcher = client.filePath("ApologyLauncher.exe");
-                if (safe->objectName() == "BindsSettingsPage" && client.exists("ApologyUpdater.exe")) {
-                    auto *updates = new QPushButton(QStringLiteral("Обновления Apology"),container);
-                    updates->setObjectName("ApologyUpdatesButton");
-                    updates->setAutoDefault(false);
-                    container->layout()->addWidget(updates);
-                    connect(updates,&QPushButton::clicked,this,[updates,launcher] {
-                        if (!QProcess::startDetached(launcher, {"--updates"}))
-                            QMessageBox::warning(updates, QStringLiteral("Обновления Apology"),
-                                QStringLiteral("Не удалось открыть средство обновления."));
-                    });
-                    if (client.exists("ApologyModules/Diagnostics/Apology-Input-Diagnostics.cmd")) {
-                        auto *support = new QPushButton(QStringLiteral("Диагностика Apology"),container);
-                        support->setObjectName("ApologyDiagnosticsButton");
-                        support->setAutoDefault(false);
-                        container->layout()->addWidget(support);
-                        connect(support,&QPushButton::clicked,this,[this,launcher] {
-                            if (!diagnosticTrace) {
-                                diagnosticTrace = new DiagnosticTrace(this);
-                                diagnosticTrace->start(launcher);
-                            }
-                        });
-                    }
                 }
+                auto *content=safe->findChild<QWidget *>("settingsContent");
+                const QDir client(QCoreApplication::applicationDirPath());
+                if (!content || !content->layout() ||
+                    content->findChild<QPushButton *>("ApologyDiagnosticsButton") ||
+                    !client.exists("ApologyUpdater.exe") ||
+                    !client.exists("ApologyModules/Diagnostics/Apology-Input-Diagnostics.cmd")) return;
+                auto *support=new QPushButton(QStringLiteral("Диагностика Apology"),content);
+                support->setObjectName("ApologyDiagnosticsButton");
+                support->setAutoDefault(false);
+                content->layout()->addWidget(support);
+                connect(support,&QPushButton::clicked,this,[this,launcher=client.filePath("ApologyLauncher.exe")] {
+                    if (!diagnosticTrace) {
+                        diagnosticTrace=new DiagnosticTrace(this);
+                        diagnosticTrace->start(launcher);
+                    }
+                });
             });
         }
         if ((widget->objectName()=="XantaresTabs" || widget->objectName()=="XantaresTitleBar") && !offered) {
@@ -204,7 +204,9 @@ public:
             QTimer::singleShot(0,this,[this,owner] {
                 if (offered || !owner || !owner->isVisible()) return;
                 offered=true;
-                if (!license.allows(ApologyLicense::Feature::core)) license.show(owner,true);
+                mainWindow=owner;
+                if (license.allows(ApologyLicense::Feature::core)) updates.checkAtStartup(owner);
+                else license.show(owner,true);
             });
         }
         return false;
@@ -213,6 +215,8 @@ public:
 private:
     ApologyAppearance appearance;
     ApologyLicense license;
+    ApologyUpdateCenter updates;
+    QPointer<QWidget> mainWindow;
     std::unique_ptr<ResolutionEvents> core;
     QPointer<DiagnosticTrace> diagnosticTrace;
     bool offered=false;

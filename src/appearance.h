@@ -487,7 +487,7 @@ private:
         QPainter p(const_cast<QAbstractButton *>(button));
         p.setRenderHint(QPainter::Antialiasing);
         const auto colors = palette();
-        const bool selected = button->isChecked() && !button->property("apologyCpuPageActive").toBool();
+        const bool selected = button->isChecked() && !button->property("apologyExtensionPageActive").toBool();
         const QRectF r = QRectF(button->rect()).adjusted(1,1,-1,-1);
         if (selected || button->underMouse() || button->hasFocus()) {
             const QRectF plate = r.adjusted(0,0,-2,0);

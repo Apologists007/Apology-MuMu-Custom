@@ -576,6 +576,16 @@ int run_setup(HINSTANCE instance, int show)
     const auto args = arguments.get();
 #endif
 #ifndef APOLOGY_UNINSTALLER
+    if (args && count == 2 && std::wstring_view(args[1]) == L"--check-updates") {
+        try {
+            if (_wcsicmp(self().filename().c_str(), L"ApologyUpdater.exe") != 0) return 1;
+            const auto response = update_status(self().parent_path());
+            DWORD written = 0;
+            return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), response.data(),
+                static_cast<DWORD>(response.size()), &written, nullptr) && written == response.size() ? 0 : 1;
+        } catch (const Error&) { return 1; }
+        catch (const std::exception&) { return 1; }
+    }
     if (args && count == 2 && std::wstring_view(args[1]) == L"--diagnostics" &&
         _wcsicmp(self().filename().c_str(), L"ApologyUpdater.exe") == 0)
         return diagnostics(self().parent_path());
