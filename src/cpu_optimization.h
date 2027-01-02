@@ -15,6 +15,7 @@
 #include <QTimer>
 #include "cpu_optimization_native.h"
 #include "settings_help.h"
+#include "settings_navigation.h"
 
 namespace cpuopt {
 
@@ -64,73 +65,21 @@ private:
     bool licensed=false;
     using SelectionMap=QList<QPair<Logical,QCheckBox *>>;
 
-    static QLayout *containingLayout(QLayout *layout,QWidget *widget) {
-        if (!layout) return nullptr;
-        for (int i=0;i<layout->count();++i) {
-            auto *item=layout->itemAt(i);
-            if (item->widget()==widget) return layout;
-            if (auto *nested=containingLayout(item->layout(),widget)) return nested;
-        }
-        return nullptr;
-    }
-
     void attachPage(QWidget *shown) {
         if (!licensed) return;
-        auto *frame=shown->objectName()=="OriginalSettingsFrame" ? shown : shown->findChild<QWidget *>("OriginalSettingsFrame");
-        if (!frame || frame->findChild<QWidget *>("ApologyCpuOptimization")) return;
-        auto *anchor=frame->findChild<QAbstractButton *>("SettingsNav0");
-        auto *engine=frame->findChild<QWidget *>("EngineSettingsPage");
-        auto *pages=engine ? qobject_cast<QStackedWidget *>(engine->parentWidget()) : nullptr;
-        if (!anchor || !pages || !anchor->parentWidget()) return;
-        auto *sidebar=anchor->parentWidget();
-        auto *nav=qobject_cast<QBoxLayout *>(containingLayout(sidebar->layout(),anchor));
-        if (!nav) return;
+        const apology_settings::Navigation nav(shown);
+        if (!nav || nav.frame->findChild<QWidget *>("ApologyCpuOptimization")) return;
 
-        auto *section=createPage(pages);
-        auto *action=new QPushButton(QStringLiteral("CPU Optimization"),sidebar);
-        action->setObjectName("SettingsNavCpuOptimization");
-        action->setCheckable(true);
-        action->setAutoDefault(false);
-        action->setFixedHeight(qMax(anchor->minimumHeight(),40));
-        action->setSizePolicy(anchor->sizePolicy());
-        int last=nav->indexOf(anchor);
-        QList<QPointer<QAbstractButton>> controls;
-        for (const auto name : {"SettingsNav0","SettingsNav1","SettingsNav2","SettingsNav3","SettingsNav4","SettingsNav5","SettingsNav6"}) {
-            if (auto *button=sidebar->findChild<QAbstractButton *>(name)) {
-                last=qMax(last,nav->indexOf(button));
-                controls.append(button);
-            }
-        }
-        nav->insertWidget(last+1,action);
-        pages->addWidget(section);
-        stack=pages;
+        auto *section=createPage(nav.pages);
+        auto *action=nav.add(section,QStringLiteral("CPU Optimization"),"SettingsNavCpuOptimization");
+        stack=nav.pages;
         page=section;
-        previous=pages->currentWidget();
-        QPointer<QWidget> footer=frame->findChild<QWidget *>("SettingsFooterStack");
-        auto footerWasVisible=std::make_shared<bool>(false);
-        connect(action,&QPushButton::clicked,section,[this,pages,section,action] {
-            if (pages->currentWidget()!=section) pages->setCurrentWidget(section);
-            action->setChecked(true);
-            showStatus(currentStatus());
+        previous=stack->currentWidget();
+        connect(action,&QPushButton::clicked,section,[this] { showStatus(currentStatus()); });
+        connect(stack,&QStackedWidget::currentChanged,section,[this,pages=nav.pages] {
+            auto *current=pages->currentWidget();
+            if (current && !current->property("apologySettingsExtension").toBool()) previous=current;
         });
-        connect(pages,&QStackedWidget::currentChanged,section,
-            [this,pages,section,action,footer,footerWasVisible,controls](int) {
-                const bool selected=pages->currentWidget()==section;
-                const bool wasSelected=sectionSelected;
-                sectionSelected=selected;
-                if (!selected) previous=pages->currentWidget();
-                action->setChecked(selected);
-                for (const auto &button : controls) if (button) {
-                    button->setProperty("apologyCpuPageActive",selected);
-                    button->update();
-                }
-                if (footer && selected) {
-                    *footerWasVisible=!footer->isHidden();
-                    footer->hide();
-                } else if (footer && wasSelected && *footerWasVisible) {
-                    footer->show();
-                }
-            });
     }
 
     QWidget *createPage(QWidget *parent) {
@@ -427,7 +376,7 @@ private:
     QPointer<QStackedWidget> stack;
     QPointer<QLabel> feedback;
     Handle lastAutomatic;
-    bool automaticQueued=false,sectionSelected=false;
+    bool automaticQueued=false;
 };
 
 } // namespace cpuopt

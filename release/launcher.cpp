@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <json.hpp>
@@ -215,10 +216,12 @@ APOLOGY_OBFUSCATE void verify_release(const fs::path &client, const fs::path &re
 }
 
 #ifdef APOLOGY_NETWORK_RELEASE
-void start_updater(const fs::path &client, bool diagnostics = false)
+enum class UpdaterMode { update, diagnostics, check };
+
+int start_updater(const fs::path &client, UpdaterMode mode = UpdaterMode::update)
 {
     namespace components = apology::components;
-    const auto name = diagnostics ? "ApologyUpdater.exe" : components::bootstrap;
+    const auto name = mode == UpdaterMode::update ? components::bootstrap : "ApologyUpdater.exe";
     const auto updater = client / fs::u8path(name);
     const auto inventory = client / components::wide_filename;
     VerifiedFiles held;
@@ -226,16 +229,48 @@ void start_updater(const fs::path &client, bool diagnostics = false)
     const auto catalog = components::parse({reinterpret_cast<const char*>(data.data()), data.size()}, release_key);
     const auto& expected = catalog.files.at(name);
     verify_file(held.open(updater), updater, Json{{"bytes", expected.bytes}, {"sha256", expected.sha256}});
-    auto command = L"\"" + updater.wstring() + (diagnostics ? L"\" --diagnostics" : L"\" --boot-ota");
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
+    const auto argument = mode == UpdaterMode::update ? L"--boot-ota" :
+        mode == UpdaterMode::diagnostics ? L"--diagnostics" : L"--check-updates";
+    auto command = L"\"" + updater.wstring() + L"\" " + argument;
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(STARTUPINFOW);
+    const bool checking = mode == UpdaterMode::check;
+    std::vector<unsigned char> attributes;
+    Handle stdout_copy(nullptr, CloseHandle);
+    std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>, decltype(&DeleteProcThreadAttributeList)> list(nullptr, DeleteProcThreadAttributeList);
+
+    if (checking) {
+        HANDLE output = nullptr;
+        const auto current = GetCurrentProcess();
+        if (!DuplicateHandle(current, GetStdHandle(STD_OUTPUT_HANDLE), current, &output,
+            0, TRUE, DUPLICATE_SAME_ACCESS)) return 1;
+        stdout_copy.reset(output);
+
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        attributes.resize(size);
+        auto *attribute_data = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+        if (!size || !InitializeProcThreadAttributeList(attribute_data, 1, 0, &size)) return 1;
+        list.reset(attribute_data);
+        if (!UpdateProcThreadAttribute(attribute_data, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            &output, sizeof(output), nullptr, nullptr)) return 1;
+
+        startup.lpAttributeList = attribute_data;
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdOutput = output;
+    }
+
     PROCESS_INFORMATION process{};
-    if (!CreateProcessW(updater.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
-        client.c_str(), &startup, &process))
+    if (!CreateProcessW(updater.c_str(), command.data(), nullptr, nullptr, checking,
+        checking ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, client.c_str(), &startup.StartupInfo, &process))
         throw LaunchError{ L"Windows не удалось открыть обновление Apology." };
     CloseHandle(process.hThread);
-    if (diagnostics) WaitForSingleObject(process.hProcess, INFINITE);
-    CloseHandle(process.hProcess);
+    const Handle child(process.hProcess, CloseHandle);
+    if (mode == UpdaterMode::update) return 0;
+    if (WaitForSingleObject(child.get(), INFINITE) != WAIT_OBJECT_0) return 1;
+    DWORD result = 1;
+    return (!checking || (GetExitCodeProcess(child.get(), &result) && result == 0)) ? 0 : 1;
 }
 #endif
 
@@ -263,6 +298,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
 {
     const std::wstring_view args(arguments);
     const bool verify_only = args == L"--verify-only";
+    const bool check = args == L"--check-updates";
 #ifdef APOLOGY_NETWORK_RELEASE
     const bool updates = args == L"--updates";
     const bool diagnostics = args == L"--diagnostics";
@@ -273,7 +309,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     std::wstring error;
     try
     {
-        if (!args.empty() && !verify_only && !updates && !diagnostics)
+        if (!args.empty() && !verify_only && !updates && !diagnostics && !check)
             throw LaunchError{ L"Неподдерживаемые аргументы запуска Apology." };
         if (sodium_init() < 0)
             throw LaunchError{ L"Не удалось инициализировать проверку подписи." };
@@ -289,9 +325,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
         const bool pending = GetFileAttributesW(journal.c_str()) != INVALID_FILE_ATTRIBUTES;
         if (pending && verify_only)
             throw LaunchError{ L"Ожидается восстановление незавершённого обновления Apology." };
+        if (check) return pending ? 1 : start_updater(client, UpdaterMode::check);
         if (diagnostics) {
             if (pending) throw LaunchError{ L"Сначала восстановите прерванное обновление Apology." };
-            start_updater(client, true);
+            start_updater(client, UpdaterMode::diagnostics);
             return 0;
         }
         if (updates || pending) {
@@ -301,6 +338,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
         if (GetFileAttributesW((client / L".apology-setup/system-readiness-pending").c_str()) != INVALID_FILE_ATTRIBUTES)
             throw LaunchError{ L"Завершите проверку системных компонентов в мастере установки Apology." };
 #endif
+        if (check) return 1;
         verify_release(client, reshade_root(), held);
         if (!verify_only)
             start_client(client);
@@ -314,6 +352,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int)
     {
         error = L"Не удалось разобрать подписанный выпуск Apology.";
     }
+    if (check) return 1;
     error += L"\nВосстановите проверенный выпуск или обратитесь в поддержку Apology.";
     if (!verify_only)
         MessageBoxW(nullptr, error.c_str(), L"Apology — запуск заблокирован", MB_OK | MB_ICONERROR);

@@ -1196,6 +1196,23 @@ bool check_components(const fs::path& target, const std::string& version, Contro
     } catch (const Error&) { return false; }
 }
 
+// The launcher has already verified this executable against the signed inventory.
+std::string update_status(const fs::path& target)
+{
+    const auto installed = read_catalog(target, {}).version;
+    require(installed_version(target) == installed && !plain(state(target) / L"ota-pending", true),
+        L"Обновление Apology уже выполняется.");
+    Control control;
+    control.report = [](Status) {};
+    auto client = license_client();
+    try {
+        const auto session = authorize(client, std::nullopt, control, installed + "-ota");
+        return installed + '\n' + update_version(session.release, installed) + '\n';
+    } catch (const NoUpdate&) {
+        return installed + '\n';
+    }
+}
+
 std::string update_version(const Release& release, const std::string& base)
 {
     const std::string suffix = "-ota." + base;

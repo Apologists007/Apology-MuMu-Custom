@@ -107,6 +107,7 @@ std::string recover_update(const fs::path& target, bool repair = false);
 bool boot_client(bool updates);
 bool check_components(const fs::path& target, const std::string& version, Control& control);
 void apply_repair(const fs::path& target, const Session& session, const std::string& version, Control& control);
+std::string update_status(const fs::path& target);
 std::string update_version(const Release& release, const std::string& base);
 void commit_update(const fs::path& target, const fs::path& stage, const std::string& base, const std::string& next, Control& control);
 void apply_update(const fs::path& target, const Session& session, const std::string& base, Control& control);
